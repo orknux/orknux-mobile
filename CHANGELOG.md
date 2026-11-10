@@ -5,7 +5,7 @@ What changed in each release, one line per change.
 Written for the person deciding whether to upgrade: the change and the one thing
 worth knowing about it. Not a list of commits, which git already keeps.
 
-## Unreleased
+## 0.1.2
 
 ### ✨ Added
 - Take a photo from the + button in a chat and send it to the agent; it goes upright, at most 2048 pixels on its longest side, and without its location data.

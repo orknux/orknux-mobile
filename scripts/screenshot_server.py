@@ -19,7 +19,43 @@ WORKSPACE = {
     "id": "1", "name": "Northwind Support", "transcriptionModelId": "2", "speechModelId": "3",
     "voiceButtonHidden": False,
 }
-AGENTS = [{"id": "1", "name": AGENT, "enabled": True, "modelId": "1"}]
+AGENTS = [
+    {"id": "1", "name": AGENT, "enabled": True, "modelId": "1", "modelName": "Flash",
+     "description": "Answers customers and keeps the billing runs in view."},
+    {"id": "2", "name": "Release notes writer", "enabled": True, "modelId": "1", "modelName": "Flash",
+     "description": "Turns a week of merged work into notes a customer can read."},
+    {"id": "3", "name": "Incident triage", "enabled": False, "modelId": None, "modelName": None,
+     "description": "Sorts new incidents by how many customers they reach."},
+]
+# The agent's settings, as `agent(id)` returns them; every name in it is invented.
+AGENT_SETTINGS = {
+    "id": "1", "workspaceId": "1", "name": AGENT, "description": AGENTS[0]["description"],
+    "systemPrompt": "You answer Northwind's customers. Check the billing runs before you promise anything.",
+    "enabled": True, "modelId": "1", "modelName": "Flash", "icon": None, "orknuxAccess": True, "mayAskForTools": True,
+    "memoryShare": 20, "maxRounds": None, "maxTools": 40, "chattiness": "LOW",
+    "tools": ["current_time", "note_to_self", "billing_runs", "refund_lookup", "ticket_open", "orknux_runs"],
+    "requiredTools": ["note_to_self", "billing_runs"],
+    "skillCatalogs": ["Support playbooks"], "hiddenSkills": [], "requiredSkills": ["tone"],
+    "memoryCatalogs": ["Customers"], "connectionIds": ["1"], "agentIds": ["2"], "mcpServers": [], "boxLabels": [],
+    "secretCatalogs": [], "variableCatalogs": ["Billing"],
+}
+BUILT_IN_TOOLS = [
+    {"name": "current_time", "governance": "GRANT", "summary": "Tells you the current date and time."},
+    {"name": "note_to_self", "governance": "GRANT", "summary": "Writes something down for yourself, kept for the whole conversation."},
+    {"name": "memory_search", "governance": "MEMORY_CATALOGS", "summary": "Searches the memory catalogs you were granted."},
+    {"name": "orknux_runs", "governance": "ORKNUX_ACCESS", "summary": "Lists the workspace's recent workflow runs."},
+]
+WORKSPACE_TOOLS = [
+    {"id": "1", "name": "billing_runs", "enabled": True, "summary": "The last nightly billing exports and how each ended."},
+    {"id": "2", "name": "refund_lookup", "enabled": True, "summary": "Finds a refund by order number."},
+    {"id": "3", "name": "invoice_resend", "enabled": True, "summary": "Sends an invoice to the customer again."},
+    {"id": "4", "name": "status_page_post", "enabled": False, "summary": "Posts an update to the status page."},
+]
+PLUGIN_TOOLS = [
+    {"name": "ticket_open", "description": "Opens a support ticket.", "plugin": "Helpdesk", "functionId": None},
+    {"name": "ticket_search", "description": "Searches support tickets by words or customer.", "plugin": "Helpdesk", "functionId": None},
+    {"name": "calendar_find", "description": "Finds a free slot in a shared calendar.", "plugin": "Calendar", "functionId": None},
+]
 
 
 def session(id, title, at, unread=0, pinned=False, llm=None, mode="AUTO"):
@@ -75,6 +111,46 @@ PLAN = {
 
 
 def answer(query, variables):
+    if "agent(id" in query:
+        return {"agent": AGENT_SETTINGS if variables.get("id") == "1" else {**AGENT_SETTINGS, **AGENTS[int(variables["id"]) - 1], "tools": [], "requiredTools": []}}
+    if "sharedModels" in query:
+        return {"sharedModels": []}
+    if "models(" in query:
+        return {"models": [{"id": "1", "name": "Flash", "kind": "CHAT", "providerName": "Northwind models", "contextWindow": 131072}]}
+    if "memoryBudget" in query:
+        return {"memoryBudget": {"share": variables.get("s"), "inherited": False, "contextWindow": 131072, "derived": True,
+                                 "totalTokens": 26214, "conversationTokens": 18350, "toolResultTokens": 7864, "turns": 12, "refusal": None}}
+    if "builtInTools" in query:
+        return {"builtInTools": BUILT_IN_TOOLS}
+    if "workspaceTools" in query:
+        return {"workspaceTools": {"content": WORKSPACE_TOOLS}}
+    if "pluginTools" in query:
+        return {"pluginTools": PLUGIN_TOOLS}
+    if "workspaceSkills" in query:
+        return {
+            "workspaceSkills": {"content": [
+                {"id": "1", "key": "tone", "name": "Tone of voice", "description": "How Northwind writes to customers.", "enabled": True, "catalogId": "1"},
+                {"id": "2", "key": "refunds", "name": "Refunds", "description": "When a refund is ours to give.", "enabled": True, "catalogId": "1"},
+            ]},
+            "skillCatalogs": [{"id": "1", "name": "Support playbooks", "skillCount": 2}],
+            "pluginSkillCatalogs": [{"name": "orknux_skills", "plugin": "Orknux", "skills": [{"key": "agents", "name": "Agents", "description": None}]}],
+        }
+    if "memoryCatalogs" in query:
+        return {"memoryCatalogs": [{"id": "1", "name": "Customers", "count": 48}, {"id": "2", "name": "Product", "count": 17}]}
+    if "variableCatalogs" in query:
+        return {"variableCatalogs": [{"id": "1", "name": "Billing", "count": 6}]}
+    if "workspaceSharesReceived" in query:
+        return {"workspaceSharesReceived": []}
+    if "workspaceConnections" in query:
+        return {"workspaceConnections": [{"id": "1", "name": "Billing API", "type": "HTTP"}]}
+    if "boxLabels" in query:
+        return {"boxLabels": ["build"]}
+    if "mcpServers" in query:
+        return {"mcpServers": []}
+    if "chatCommands" in query:
+        return {"chatCommands": [{"name": "runs", "summary": "The most recent runs in this workspace", "argument": None, "warning": None}]}
+    if "chatGoal" in query:
+        return {"chatGoal": None}
     if "workspaces(" in query:
         return {"workspaces": {"content": [WORKSPACE]}}
     if "workspaceAgents" in query:

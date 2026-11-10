@@ -8,6 +8,8 @@ perspectives (Flow, Design, Explore, Workspace) will join it.
   <img src="docs/screens/3-chat.png" width="200" alt="A conversation">
   <img src="docs/screens/5-plan.png" width="200" alt="A plan to approve">
   <img src="docs/screens/4-voice.png" width="200" alt="Voice mode">
+  <img src="docs/screens/8-agent.png" width="200" alt="An agent's settings">
+  <img src="docs/screens/9-tools.png" width="200" alt="An agent's tools">
 </p>
 
 ## Running it

@@ -82,6 +82,20 @@ $E shot "$OUT/5-plan.png"
 $E key KEYCODE_BACK
 pause 2
 
+press ' Agents$' 3
+$E shot "$OUT/7-agents.png"
+press 'Support responder$' 4
+$E shot "$OUT/8-agent.png"
+"$ADB" shell input swipe 540 1800 540 500 400
+pause 1
+press ' Tools$' 3
+$E shot "$OUT/9-tools.png"
+$E key KEYCODE_BACK
+pause 1
+$E key KEYCODE_BACK
+pause 2
+press ' Chat$' 3
+
 press ' alice$' 2
 press ' Options$' 2
 $E shot "$OUT/6-options.png"
