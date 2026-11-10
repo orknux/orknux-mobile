@@ -214,7 +214,7 @@ private fun UnreadPill(count: Int) {
 }
 
 @Composable
-private fun WorkspacePicker(current: Workspace?, all: List<Workspace>, onChoose: (Workspace) -> Unit) {
+internal fun WorkspacePicker(current: Workspace?, all: List<Workspace>, onChoose: (Workspace) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
         Row(

@@ -26,6 +26,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import io.mszymanski.orknux.mobile.agent.AgentsPerspective
 import io.mszymanski.orknux.mobile.chat.ChatPerspective
 import io.mszymanski.orknux.mobile.core.AppSession
 import io.mszymanski.orknux.mobile.core.OrknuxClient
@@ -35,7 +36,7 @@ import io.mszymanski.orknux.mobile.design.Sky
 import io.mszymanski.orknux.mobile.signin.SignInScreen
 
 /** Every perspective this app has. The next one goes here. */
-val Perspectives: List<Perspective> = listOf(ChatPerspective)
+val Perspectives: List<Perspective> = listOf(ChatPerspective, AgentsPerspective)
 
 @Composable
 fun OrknuxRoot(session: AppSession) {

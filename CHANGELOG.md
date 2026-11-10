@@ -5,6 +5,13 @@ What changed in each release, one line per change.
 Written for the person deciding whether to upgrade: the change and the one thing
 worth knowing about it. Not a list of commits, which git already keeps.
 
+## Unreleased
+
+### ✨ Added
+- Take a photo from the + button in a chat and send it to the agent; it goes upright, at most 2048 pixels on its longest side, and without its location data.
+- An Agents tab listing the workspace's agents, each opening its settings, which a chat's menu and agent picker open too: everything the web has, from name, prompt, model and session memory to every grant (tools and skills as Hide, Offer or Always; catalogs, connections, agents, boxes and MCP servers), with search and filters, and deleting the agent.
+- Commands in the chat box, completed as you type: a slash at the start offers the server's commands (`/workflow`, `/issue`, `/runs`) and `/goal`, which sets, shows and stops a goal the chat works towards, with its progress under the conversation, and the workspace's marker (`!` by default) anywhere in a message offers the skills the chat's agent can use and the progress-message levels. Choosing one only fills it in; Send runs it, and the command and its answer stay in the chat.
+
 ## 0.1.1
 
 ### ✨ Added

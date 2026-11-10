@@ -14,6 +14,7 @@ import kotlinx.serialization.json.add
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
+import kotlinx.serialization.Serializable
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -45,7 +46,7 @@ class ChatApi(private val client: OrknuxClient) {
     suspend fun agents(workspaceId: String): List<Agent> = client.graphql(
         Page.serializer(Agent.serializer()),
         "workspaceAgents",
-        "query (\$w: ID!) { workspaceAgents(workspaceId: \$w, page: 0, size: 100, order: \"NAME\", ascending: true) { content { id name enabled modelId } } }",
+        "query (\$w: ID!) { workspaceAgents(workspaceId: \$w, page: 0, size: 100, order: \"NAME\", ascending: true) { content { id name enabled modelId skillCatalogs hiddenSkills } } }",
         buildJsonObject { put("w", workspaceId) },
     ).content
 
@@ -204,4 +205,115 @@ class ChatApi(private val client: OrknuxClient) {
     }
 
     fun attachmentUrl(id: String): String = client.url("/api/attachments/$id")
+
+    suspend fun commands(workspaceId: String): List<ChatCommand> = client.graphql(
+        ListSerializer(ChatCommand.serializer()),
+        "chatCommands",
+        "query (\$w: ID!) { chatCommands(workspaceId: \$w) { name summary argument warning } }",
+        buildJsonObject { put("w", workspaceId) },
+    )
+
+    /** Really does it, as the person who typed it; what comes back is what the tool behind it said, as JSON. */
+    suspend fun runCommand(workspaceId: String, command: TypedCommand): String = client.graphql(
+        String.serializer(),
+        "runChatCommand",
+        "mutation (\$w: ID!, \$n: String!, \$a: String) { runChatCommand(workspaceId: \$w, name: \$n, argument: \$a) }",
+        buildJsonObject {
+            put("w", workspaceId)
+            put("n", command.name)
+            put("a", command.argument)
+        },
+    )
+
+    /** The word that starts a skill command here: the workspace's own, or the installation's it follows. */
+    suspend fun commandMarker(workspaceId: String): String? {
+        val found = client.graphqlData(
+            "query (\$id: ID!) { workspace(id: \$id) { commandMarker commandMarkerDefault } }",
+            buildJsonObject { put("id", workspaceId) },
+        )["workspace"] as? kotlinx.serialization.json.JsonObject ?: return null
+        fun text(key: String) = (found[key] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
+        return text("commandMarker") ?: text("commandMarkerDefault")
+    }
+
+    suspend fun progressCommands(): List<ProgressCommand> = client.graphql(
+        ListSerializer(ProgressCommand.serializer()),
+        "progressCommands",
+        "query { progressCommands { key level } }",
+    )
+
+    /** The chat's newest goal, or null where it has none. */
+    suspend fun goal(chatId: String): ChatGoal? {
+        val found = client.graphqlData(
+            "query (\$c: ID!) { chatGoal(chatId: \$c) { $GOAL_FIELDS } }",
+            buildJsonObject { put("c", chatId) },
+        )["chatGoal"]
+        return if (found == null || found is kotlinx.serialization.json.JsonNull) null else OrknuxClient.decoded { OrknuxJson.decodeFromJsonElement(ChatGoal.serializer(), found) }
+    }
+
+    suspend fun startGoal(chatId: String, goal: GoalRequest, reviewerModelId: String?): ChatGoal = client.graphql(
+        ChatGoal.serializer(),
+        "startChatGoal",
+        "mutation (\$c: ID!, \$i: StartChatGoalInput!) { startChatGoal(chatId: \$c, input: \$i) { $GOAL_FIELDS } }",
+        buildJsonObject {
+            put("c", chatId)
+            put("i", buildJsonObject {
+                put("goal", goal.goal)
+                put("condition", goal.condition)
+                put("maxIterations", goal.max)
+                put("reviewerModelId", reviewerModelId)
+            })
+        },
+    )
+
+    suspend fun stopGoal(chatId: String): ChatGoal? {
+        val found = client.graphqlData(
+            "mutation (\$c: ID!) { stopChatGoal(chatId: \$c) { $GOAL_FIELDS } }",
+            buildJsonObject { put("c", chatId) },
+        )["stopChatGoal"]
+        return if (found == null || found is kotlinx.serialization.json.JsonNull) null else OrknuxClient.decoded { OrknuxJson.decodeFromJsonElement(ChatGoal.serializer(), found) }
+    }
+
+    /** The workspace's chat models by name, for `/goal … reviewer <model>`. */
+    suspend fun chatModels(workspaceId: String): List<ModelName> = client.graphql(
+        kotlinx.serialization.builtins.ListSerializer(ModelName.serializer()),
+        "models",
+        "query (\$w: ID!) { models(workspaceId: \$w) { id name kind } }",
+        buildJsonObject { put("w", workspaceId) },
+    ).filter { it.kind == "CHAT" }
+
+    /** Enabled workspace skills first, then every skill the plugins and the server bring; as the web's `fetchSkillOffers`. */
+    suspend fun skillOffers(workspaceId: String): List<SkillOffer> {
+        val data = client.graphqlData(
+            "query (\$w: ID!) { workspaceSkills(workspaceId: \$w, page: 0, size: 200) { content { key name description enabled catalogId } } " +
+                "skillCatalogs(workspaceId: \$w) { id name } pluginSkillCatalogs { name plugin skills { key name description } } }",
+            buildJsonObject { put("w", workspaceId) },
+        )
+        return OrknuxClient.decoded {
+            val catalogs = data["skillCatalogs"]?.let { OrknuxJson.decodeFromJsonElement<List<SkillCatalogRow>>(it) }.orEmpty()
+                .associate { it.id to it.name }
+            val own = data["workspaceSkills"]?.let { OrknuxJson.decodeFromJsonElement<Page<SkillRow>>(it).content }.orEmpty()
+                .filter { it.enabled }
+                .map { SkillOffer(it.key, it.name, catalogs[it.catalogId].orEmpty(), null, it.description) }
+            val brought = data["pluginSkillCatalogs"]?.let { OrknuxJson.decodeFromJsonElement<List<PluginCatalogRow>>(it) }.orEmpty()
+                .flatMap { catalog -> catalog.skills.map { SkillOffer(it.key, it.name, catalog.name, catalog.plugin, it.description) } }
+            own + brought
+        }
+    }
 }
+
+@Serializable
+private data class SkillCatalogRow(val id: String, val name: String = "")
+
+@Serializable
+private data class SkillRow(val key: String, val name: String = "", val description: String? = null, val enabled: Boolean = true, val catalogId: String? = null)
+
+@Serializable
+private data class PluginSkillRow(val key: String, val name: String = "", val description: String? = null)
+
+@Serializable
+private data class PluginCatalogRow(val name: String = "", val plugin: String? = null, val skills: List<PluginSkillRow> = emptyList())
+
+private const val GOAL_FIELDS = "id goal condition iteration maxIterations status lastFeedback reviewerModelId"
+
+@Serializable
+data class ModelName(val id: String, val name: String = "", val kind: String = "CHAT")

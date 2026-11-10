@@ -1,5 +1,8 @@
 package io.mszymanski.orknux.mobile.chat
 
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -8,6 +11,8 @@ import androidx.navigation.NavType
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.navigation
 import androidx.navigation.navArgument
+import io.mszymanski.orknux.mobile.agent.AGENT_SAVED
+import io.mszymanski.orknux.mobile.agent.agentSettingsRoute
 import io.mszymanski.orknux.mobile.design.OrkIcons
 import io.mszymanski.orknux.mobile.shell.OPTIONS_ROUTE
 import io.mszymanski.orknux.mobile.shell.Perspective
@@ -48,6 +53,8 @@ val ChatPerspective = Perspective(
             val model: ConversationViewModel = viewModel(
                 factory = viewModelFactory { initializer { ConversationViewModel(api, workspace, chat, context.session.chatCache(context.client)) } },
             )
+            val agentSaved by entry.savedStateHandle.getStateFlow(AGENT_SAVED, 0L).collectAsState()
+            LaunchedEffect(agentSaved) { if (agentSaved != 0L) model.agentChanged() }
             ConversationScreen(
                 model,
                 base = context.client.base,
@@ -59,6 +66,7 @@ val ChatPerspective = Perspective(
                 thinkingPitchOf = { context.session.thinkingPitchHz },
                 speedOf = { context.session.speechSpeed },
                 onSpeedChosen = { context.session.speechSpeed = it },
+                onAgentSettings = { agent -> context.navController.navigate(agentSettingsRoute(workspace, agent)) },
                 onBack = { context.navController.popBackStack() },
             )
         }

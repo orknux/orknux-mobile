@@ -1,6 +1,7 @@
 package io.mszymanski.orknux.mobile.chat
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -59,6 +60,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.SolidColor
@@ -102,6 +106,7 @@ import io.mszymanski.orknux.mobile.voice.VoiceSession
 import io.mszymanski.orknux.mobile.voice.VoiceTuning
 import io.mszymanski.orknux.mobile.voice.VoiceUi
 import io.mszymanski.orknux.mobile.voice.Waveform
+import java.io.File
 
 private val COMPOSER_BUTTON = 44.dp
 private val PICKER_HEIGHT = 38.dp
@@ -166,6 +171,7 @@ fun ConversationScreen(
     thinkingPitchOf: () -> Int,
     speedOf: () -> Float,
     onSpeedChosen: (Float) -> Unit,
+    onAgentSettings: (agentId: String) -> Unit,
     onBack: () -> Unit,
 ) {
     val state by model.state.collectAsState()
@@ -267,6 +273,35 @@ fun ConversationScreen(
         }
     }
 
+    // Saved: the camera app can push this one out of memory while the photo is being taken.
+    var photoPath by rememberSaveable { mutableStateOf<String?>(null) }
+    val takePicture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
+        val photo = photoPath?.let(::File)
+        photoPath = null
+        if (photo != null) {
+            if (taken) {
+                model.attach(photo.name, "image/jpeg", Uri.fromFile(photo).toString()) {
+                    preparePhoto(photo)
+                    photo.readBytes()
+                }
+            } else {
+                photo.delete()
+            }
+        }
+    }
+
+    fun takePhoto() {
+        val photo = newPhotoFile(context)
+        photoPath = photo.path
+        try {
+            takePicture.launch(photoUri(context, photo))
+        } catch (_: ActivityNotFoundException) {
+            photo.delete()
+            photoPath = null
+            problem = "No camera app on this phone can take the picture."
+        }
+    }
+
     // Read aloud under one answer; a voice from nowhere once the chat is left, so it stops with the screen.
     var readingKey by remember { mutableStateOf<String?>(null) }
     var readingNow by remember { mutableStateOf<Reading?>(null) }
@@ -339,6 +374,7 @@ fun ConversationScreen(
             state,
             onBack = onBack,
             onChooseAgent = model::chooseAgent,
+            onAgentSettings = onAgentSettings,
             onRename = { renaming = true },
             onPin = { model.setPinned(!(state.chat?.pinned ?: false)) },
             onDelete = { deleting = true },
@@ -373,6 +409,25 @@ fun ConversationScreen(
             onAnswer = model::answer,
         )
 
+        // Where the chat's goal stands, under everything said: its turns are this conversation's.
+        state.goal?.let { goal ->
+            val (ink, fill) = when (goal.status) {
+                "RUNNING" -> Ork.accent to Ork.accentSoft
+                "MET" -> Ork.cyan to Ork.cyanSoft
+                "EXHAUSTED" -> Ork.amber to Ork.amberSoft
+                else -> Ork.textSecondary to Ork.surfaceHover
+            }
+            Text(
+                Goals.line(goal),
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).background(fill, RoundedCornerShape(Ork.radius6))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = ink,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
         (state.error ?: problem)?.let { message ->
             Banner(
                 message,
@@ -396,7 +451,8 @@ fun ConversationScreen(
                 draft = ""
             },
             onStop = model::stop,
-            onAttach = { pickFile.launch("*/*") },
+            onChooseFile = { pickFile.launch("*/*") },
+            onTakePhoto = ::takePhoto,
             onRemovePending = model::removePending,
             onMode = model::setMode,
             onEffort = model::setEffort,
@@ -442,6 +498,7 @@ private fun ConversationBar(
     state: ConversationState,
     onBack: () -> Unit,
     onChooseAgent: (Agent) -> Unit,
+    onAgentSettings: (agentId: String) -> Unit,
     onRename: () -> Unit,
     onPin: () -> Unit,
     onDelete: () -> Unit,
@@ -476,6 +533,10 @@ private fun ConversationBar(
                     state.agents.forEach { agent ->
                         DropdownMenuItem(text = { Text(agent.name) }, onClick = { agents = false; onChooseAgent(agent) })
                     }
+                    state.chat?.agentId?.let { current ->
+                        HorizontalDivider(color = Ork.border)
+                        DropdownMenuItem(text = { Text("Agent settings") }, onClick = { agents = false; onAgentSettings(current) })
+                    }
                 }
             }
         }
@@ -490,6 +551,9 @@ private fun ConversationBar(
                 )
                 DropdownMenu(menu, { menu = false }, containerColor = Ork.surfaceRaised) {
                     DropdownMenuItem(text = { Text("Rename") }, onClick = { menu = false; onRename() })
+                    state.chat.agentId?.let { current ->
+                        DropdownMenuItem(text = { Text("Agent settings") }, onClick = { menu = false; onAgentSettings(current) })
+                    }
                     DropdownMenuItem(text = { Text(if (state.chat.pinned) "Unpin" else "Pin") }, onClick = { menu = false; onPin() })
                     DropdownMenuItem(text = { Text("Delete", color = Ork.danger) }, onClick = { menu = false; onDelete() })
                 }
@@ -587,7 +651,7 @@ private fun Transcript(
                             tint = if (readingKey == row.key) Ork.accent else Ork.textMuted,
                         )
                     }
-                    if (row.last) {
+                    if (row.last && !row.message.local) {
                         OrkIconButton(OrkIcons.Refresh, "Ask again", onRegenerate, Modifier.size(34.dp), iconSize = 15.dp, tint = Ork.textMuted)
                     }
                 }
@@ -667,7 +731,8 @@ private fun Composer(
     voiceOpen: Boolean,
     onSend: () -> Unit,
     onStop: () -> Unit,
-    onAttach: () -> Unit,
+    onChooseFile: () -> Unit,
+    onTakePhoto: () -> Unit,
     onRemovePending: (Attachment) -> Unit,
     onMode: (ChatMode) -> Unit,
     onEffort: (String?) -> Unit,
@@ -716,9 +781,57 @@ private fun Composer(
             }
         }
         val text = MaterialTheme.typography.bodyLarge.copy(color = Ork.textPrimary)
+        // Held with its caret, since a skill command may be any word of the message and is completed where it is.
+        var field by remember { mutableStateOf(TextFieldValue(draft, TextRange(draft.length))) }
+        if (field.text != draft) field = TextFieldValue(draft, TextRange(draft.length))
+        // Closed by its ×, and open again once the line is cleared.
+        var suggestionsShut by remember { mutableStateOf(false) }
+        if (draft.isEmpty() && suggestionsShut) suggestionsShut = false
+        val commandsOffered = if (suggestionsShut) emptyList() else Commands.offered(draft, state.allCommands)
+        // Inside `/goal`, the keyword being typed, or after `reviewer` the models: what Tab completes on the web.
+        val goalOffered = if (suggestionsShut) emptyList() else Goals.completions(draft, state.goalModels.map { it.name })
+        val skillWord = if (suggestionsShut || commandsOffered.isNotEmpty() || goalOffered.isNotEmpty()) null else Commands.skillWord(draft, field.selection.start, state.commandMarker)
+        val skillsOffered = skillWord?.let { word -> state.skillsOffered.filter { it.key.lowercase().startsWith(word.prefix) } }.orEmpty()
+        if (commandsOffered.isNotEmpty()) {
+            Suggestions(onClose = { suggestionsShut = true }) {
+                commandsOffered.forEach { command ->
+                    SuggestionRow("/${command.name}", command.summary, command.argument, command.warning) {
+                        val written = Commands.completed(command)
+                        field = TextFieldValue(written, TextRange(written.length))
+                        onDraft(written)
+                    }
+                }
+            }
+        } else if (goalOffered.isNotEmpty()) {
+            Suggestions(onClose = { suggestionsShut = true }) {
+                goalOffered.forEach { written ->
+                    // A keyword ends in its space; a model's name is whatever follows `reviewer`.
+                    val shown = if (written.endsWith(' ')) written.trimEnd().substringAfterLast(' ')
+                    else written.substring(written.lowercase().lastIndexOf(" reviewer ") + " reviewer ".length)
+                    SuggestionRow(shown, if (written.endsWith(' ')) "Keyword" else "Reviewer model", null, null) {
+                        field = TextFieldValue(written, TextRange(written.length))
+                        onDraft(written)
+                    }
+                }
+            }
+        } else if (skillWord != null && skillsOffered.isNotEmpty()) {
+            val marker = state.commandMarker.orEmpty()
+            Suggestions(onClose = { suggestionsShut = true }) {
+                skillsOffered.forEach { skill ->
+                    SuggestionRow("$marker${skill.key}", skill.name, skill.description, null) {
+                        val (written, caret) = Commands.completeSkill(draft, skillWord, marker, skill.key)
+                        field = TextFieldValue(written, TextRange(caret))
+                        onDraft(written)
+                    }
+                }
+            }
+        }
         BasicTextField(
-            draft,
-            onDraft,
+            field,
+            { changed ->
+                field = changed
+                if (changed.text != draft) onDraft(changed.text)
+            },
             Modifier.fillMaxWidth().heightIn(min = 36.dp, max = 140.dp).padding(horizontal = 6.dp, vertical = 6.dp),
             textStyle = text,
             cursorBrush = SolidColor(Ork.accent),
@@ -746,7 +859,14 @@ private fun Composer(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                OrkIconButton(OrkIcons.Plus, "Attach", onAttach, Modifier.size(COMPOSER_BUTTON), iconSize = 22.dp)
+                Box {
+                    var attaching by remember { mutableStateOf(false) }
+                    OrkIconButton(OrkIcons.Plus, "Attach", { attaching = true }, Modifier.size(COMPOSER_BUTTON), iconSize = 22.dp)
+                    DropdownMenu(attaching, { attaching = false }, containerColor = Ork.surfaceRaised) {
+                        DropdownMenuItem(text = { Text("Take a photo") }, onClick = { attaching = false; onTakePhoto() })
+                        DropdownMenuItem(text = { Text("Choose a file") }, onClick = { attaching = false; onChooseFile() })
+                    }
+                }
                 ModePicker(state.mode, onMode)
                 state.effort?.takeIf { it.reasoningEfforts.isNotEmpty() }?.let { EffortPicker(it, onEffort) }
             }
@@ -790,6 +910,35 @@ private fun Composer(
                 answering -> OrkIconButton(OrkIcons.Stop, "Stop", onStop, Modifier.size(COMPOSER_BUTTON), iconSize = 20.dp, tint = Ork.textPrimary)
             }
         }
+    }
+}
+
+/** The menu over the box: above it rather than below, where the keyboard would be. */
+@Composable
+private fun Suggestions(onClose: () -> Unit, rows: @Composable () -> Unit) {
+    val shape = RoundedCornerShape(Ork.radius8)
+    Box(Modifier.fillMaxWidth().clip(shape).background(Ork.surfaceRaised).border(1.dp, Ork.border, shape)) {
+        Column(Modifier.fillMaxWidth().heightIn(max = 240.dp).verticalScroll(rememberScrollState()).padding(vertical = 4.dp)) { rows() }
+        Text(
+            "×",
+            Modifier.align(Alignment.TopEnd).clip(CircleShape).clickable(onClick = onClose)
+                .semantics { contentDescription = "Close suggestions" }.padding(horizontal = 12.dp, vertical = 4.dp),
+            style = MaterialTheme.typography.titleMedium,
+            color = Ork.textMuted,
+        )
+    }
+}
+
+/** One row: what is written, what it does, and what to type after it or know before pressing it. Choosing writes it; Send runs it. */
+@Composable
+private fun SuggestionRow(written: String, summary: String, detail: String?, warning: String?, onChoose: () -> Unit) {
+    Column(Modifier.fillMaxWidth().clickable(onClick = onChoose).padding(start = 12.dp, end = 40.dp, top = 8.dp, bottom = 8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(written, style = TextStyle(fontFamily = JetBrainsMono, fontSize = 13.sp), color = Ork.textPrimary)
+            Text(summary, style = MaterialTheme.typography.bodySmall, color = Ork.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        detail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Ork.textMuted, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+        warning?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Ork.amber) }
     }
 }
 

@@ -74,6 +74,8 @@ data class ChatMessage(
     val thinkingMillis: Double? = null,
     val at: String? = null,
     val attachments: List<Attachment> = emptyList(),
+    /** Written here, by a command, and never the server's: nothing on it can be asked again. */
+    @kotlinx.serialization.Transient val local: Boolean = false,
 ) {
     val isUser: Boolean get() = role.equals("user", ignoreCase = true)
     val isAnswer: Boolean get() = role.equals("assistant", ignoreCase = true)
@@ -132,7 +134,15 @@ data class Workspace(
 }
 
 @Serializable
-data class Agent(val id: String, val name: String = "", val enabled: Boolean = true, val modelId: String? = null) {
+data class Agent(
+    val id: String,
+    val name: String = "",
+    val enabled: Boolean = true,
+    val modelId: String? = null,
+    /** What its skill commands may name: these catalogs, less these skills. */
+    val skillCatalogs: List<String> = emptyList(),
+    val hiddenSkills: List<String> = emptyList(),
+) {
     val usable: Boolean get() = enabled && modelId != null
 }
 

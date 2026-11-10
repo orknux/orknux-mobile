@@ -63,7 +63,31 @@ data class ConversationState(
     val uploading: Boolean = false,
     val workspace: Workspace? = null,
     val deleted: Boolean = false,
+    /** What can be typed after a slash; empty where the server offers none, and the slash is then a slash. */
+    val commands: List<ChatCommand> = emptyList(),
+    /** The word that starts a skill command, and what it can name. */
+    val commandMarker: String? = null,
+    val skillOffers: List<SkillOffer> = emptyList(),
+    val progressCommands: List<ProgressCommand> = emptyList(),
+    /** The chat's newest goal, for the line under the conversation; null where it has none. */
+    val goal: ChatGoal? = null,
+    /** The workspace's chat models, for `/goal … reviewer <model>`. */
+    val goalModels: List<ModelName> = emptyList(),
 ) {
+    /** The server's commands and `/goal`, which is the chat's own: it acts on this chat, not the workspace. */
+    val allCommands: List<ChatCommand> get() = commands + GoalCommand
+
+    /** The agent answering this chat, as the agent list holds it. */
+    val currentAgent: Agent? get() = (chat?.agentId ?: pickedAgent?.id)?.let { id -> agents.firstOrNull { it.id == id } }
+
+    /** What a skill command here may name: the progress words where there is an agent, then its skills. */
+    val skillsOffered: List<SkillOffer>
+        get() {
+            val agent = currentAgent
+            val progress = if (chat?.agentId != null || pickedAgent != null) Commands.progressOffers(progressCommands) else emptyList()
+            return progress + Commands.reachable(skillOffers, agent)
+        }
+
     val mode: ChatMode get() = chat?.mode ?: pickedMode
     val answeredBy: String? get() = chat?.answeredBy ?: pickedAgent?.name
     val openRequests: List<InteractionRequest> get() = requests.filter { it.isOpen }
@@ -102,8 +126,11 @@ class ConversationViewModel(
     private var followJob: Job? = null
     private var pollJob: Job? = null
     private var startJob: Job? = null
+    private var goalJob: Job? = null
     /** Made by opening this screen, so it is ours to take away if nothing is ever said in it. */
     private var madeHere = false
+    /** The commands run here and what they answered, which no reload brings back. */
+    private val commandLines = mutableListOf<ChatMessage>()
     private val reader = TurnReader(follow = { onFrame -> api.follow(id!!, onFrame = onFrame) })
 
     init {
@@ -116,6 +143,19 @@ class ConversationViewModel(
             runCatching { api.agents(workspaceId) }.onSuccess { list ->
                 _state.update { it.copy(agents = list.filter(Agent::usable)) }
             }
+        }
+        // Read once: a catalogue fetched per keystroke would open empty and fill in under the person typing.
+        viewModelScope.launch {
+            runCatching { api.commands(workspaceId) }.onSuccess { found -> _state.update { it.copy(commands = found) } }
+        }
+        viewModelScope.launch {
+            runCatching { api.chatModels(workspaceId) }.onSuccess { found -> _state.update { it.copy(goalModels = found) } }
+        }
+        viewModelScope.launch {
+            val marker = runCatching { api.commandMarker(workspaceId) }.getOrNull() ?: return@launch
+            _state.update { it.copy(commandMarker = marker) }
+            runCatching { api.progressCommands() }.onSuccess { found -> _state.update { it.copy(progressCommands = found) } }
+            runCatching { api.skillOffers(workspaceId) }.onSuccess { found -> _state.update { it.copy(skillOffers = found) } }
         }
     }
 
@@ -149,6 +189,15 @@ class ConversationViewModel(
             viewModelScope.launch { reload(markRead = true) }
             startFollowing()
         }
+        // A goal's turns and reviews happen on the server whether or not anybody types; its line is how they are watched.
+        if (goalJob?.isActive != true) {
+            goalJob = viewModelScope.launch {
+                while (isActive) {
+                    readGoal()
+                    delay(GOAL_POLL_MS)
+                }
+            }
+        }
         if (pollJob?.isActive != true) {
             pollJob = viewModelScope.launch {
                 while (isActive) {
@@ -163,13 +212,14 @@ class ConversationViewModel(
     fun pause() {
         followJob?.cancel()
         pollJob?.cancel()
+        goalJob?.cancel()
     }
 
     private suspend fun reload(markRead: Boolean) {
         val chat = id ?: return
         try {
             val session = api.session(chat)
-            val lines = api.messages(chat)
+            val lines = withCommands(api.messages(chat))
             _state.update {
                 it.copy(
                     chat = session ?: it.chat,
@@ -244,12 +294,104 @@ class ConversationViewModel(
         val body = text.trim()
         val pending = _state.value.pending
         if (body.isEmpty() && pending.isEmpty()) return
+        // Carried out rather than said to the model, which has no way to run a workflow and would answer as though it had.
+        val head = body.removePrefix("/").substringBefore(' ')
+        if (body.startsWith("/") && head.equals(GOAL, ignoreCase = true) && id != null) {
+            viewModelScope.launch { runGoal(body, body.substring(1 + head.length).trim()) }
+            return
+        }
+        Commands.parse(body, _state.value.commands)?.let { command ->
+            viewModelScope.launch { runCommand(body, command) }
+            return
+        }
+        Goals.unknownSlash(body, _state.value.allCommands, _state.value.commandMarker, _state.value.skillsOffered)?.let { name ->
+            note(body, "There is no /$name. Try: ${_state.value.allCommands.joinToString(", ") { "/${it.name}" }}")
+            return
+        }
         if (_state.value.live != null) {
             viewModelScope.launch { sayDuringTurn(body, voice) }
             return
         }
         turnJob = viewModelScope.launch { runTurn(body, pending, voice) }
     }
+
+    /**
+     * Both halves go into the conversation, what was asked for and what came of it, as the web client does:
+     * a command that acted and left no trace would be a run nobody can point at afterwards.
+     */
+    private suspend fun runCommand(said: String, command: TypedCommand) {
+        val asked = ChatMessage(role = "user", content = said, local = true, at = java.time.Instant.now().toString())
+        commandLines += asked
+        _state.update { it.copy(lines = it.lines + asked, suggestions = emptyList()) }
+        val answer = try {
+            Commands.answerText(api.runCommand(workspaceId, command))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: IOException) {
+            failure.message ?: "The command could not be run."
+        }
+        val answered = ChatMessage(role = "assistant", content = answer, actor = "Orknux", local = true, at = java.time.Instant.now().toString())
+        commandLines += answered
+        _state.update { it.copy(lines = it.lines + answered) }
+    }
+
+    /** A command and what came of it, written into the conversation without anything being sent. */
+    private fun note(said: String, answer: String) {
+        val now = java.time.Instant.now().toString()
+        val lines = listOf(ChatMessage(role = "user", content = said, local = true, at = now), ChatMessage(role = "assistant", content = answer, actor = "Orknux", local = true, at = now))
+        commandLines += lines
+        _state.update { it.copy(lines = it.lines + lines, suggestions = emptyList()) }
+    }
+
+    private suspend fun readGoal() {
+        val chat = id ?: return
+        runCatching { api.goal(chat) }.onSuccess { goal -> _state.update { it.copy(goal = goal) } }
+    }
+
+    /**
+     * `/goal` shows the chat's goal, `/goal stop` stops it, and `/goal <what> until <condition> [max <n>]
+     * [reviewer <model>]` sets one. The server judges everything else; what it refuses is said in its words.
+     */
+    private suspend fun runGoal(said: String, argument: String) {
+        val chat = id ?: return
+        try {
+            when {
+                argument.isEmpty() -> {
+                    val held = api.goal(chat)
+                    _state.update { it.copy(goal = held) }
+                    note(said, held?.let(Goals::line) ?: "This chat has no goal. Set one with /goal ‹what› until ‹condition›.")
+                }
+                argument.equals("stop", ignoreCase = true) -> {
+                    val held = api.stopGoal(chat)
+                    _state.update { it.copy(goal = held) }
+                    note(said, held?.let(Goals::line) ?: "This chat has no goal to stop.")
+                }
+                else -> when (val parsed = Goals.parse(argument)) {
+                    is GoalRequest -> {
+                        val reviewer = parsed.reviewer?.let { wanted -> _state.value.goalModels.firstOrNull { it.name.equals(wanted, ignoreCase = true) } }
+                        if (parsed.reviewer != null && reviewer == null) {
+                            note(said, "There is no model called ${parsed.reviewer} in this workspace.")
+                            return
+                        }
+                        val held = api.startGoal(chat, parsed, reviewer?.id)
+                        val asked = ChatMessage(role = "user", content = said, local = true, at = java.time.Instant.now().toString())
+                        commandLines += asked
+                        _state.update { it.copy(goal = held, lines = it.lines + asked, suggestions = emptyList()) }
+                        // Its first turn starts on the server; follow it as any other.
+                        startFollowing()
+                    }
+                    else -> note(said, parsed.toString())
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: IOException) {
+            note(said, failure.message ?: "The command could not be run.")
+        }
+    }
+
+    /** Commands and their answers are this screen's, not the server's record: put back among what it holds, by time. */
+    private fun withCommands(lines: List<ChatMessage>): List<ChatMessage> = Commands.merged(lines, commandLines)
 
     private suspend fun sayDuringTurn(text: String, voice: Boolean) {
         val chat = id ?: return
@@ -342,7 +484,7 @@ class ConversationViewModel(
     private suspend fun turnEnded() {
         val chat = id
         if (chat != null) {
-            runCatching { api.messages(chat) }.onSuccess { lines -> _state.update { it.copy(lines = lines) } }
+            runCatching { api.messages(chat) }.onSuccess { lines -> _state.update { it.copy(lines = withCommands(lines)) } }
             runCatching { api.session(chat) }.onSuccess { s -> if (s != null) _state.update { it.copy(chat = s) } }
         }
         _state.update { it.copy(live = null) }
@@ -410,13 +552,13 @@ class ConversationViewModel(
     }
 
     private suspend fun enterFollowedTurn(chat: String, kept: Int?) {
-        val lines = runCatching { api.messages(chat) }.getOrDefault(_state.value.lines)
+        val lines = runCatching { withCommands(api.messages(chat)) }.getOrDefault(_state.value.lines)
         _state.update { it.copy(lines = if (kept != null) lines.take(kept) else lines, live = LiveTurn(), suggestions = emptyList()) }
         listener?.onTurnBegan()
     }
 
     private suspend fun endFollowedTurn(chat: String) {
-        runCatching { api.messages(chat) }.onSuccess { lines -> _state.update { it.copy(lines = lines) } }
+        runCatching { api.messages(chat) }.onSuccess { lines -> _state.update { it.copy(lines = withCommands(lines)) } }
         runCatching { api.session(chat) }.onSuccess { s -> if (s != null) _state.update { it.copy(chat = s) } }
         _state.update { it.copy(live = null) }
         listener?.onTurnOver()
@@ -522,6 +664,16 @@ class ConversationViewModel(
         }
     }
 
+    /** The agent was edited elsewhere: its name, its model and the efforts that model takes may all have changed. */
+    fun agentChanged() {
+        viewModelScope.launch {
+            runCatching { api.agents(workspaceId) }.onSuccess { list -> _state.update { it.copy(agents = list.filter(Agent::usable)) } }
+            val chat = id ?: return@launch
+            runCatching { api.session(chat) }.onSuccess { s -> if (s != null) _state.update { it.copy(chat = s) } }
+            refreshEffort()
+        }
+    }
+
     fun setMode(mode: ChatMode) {
         val chat = id
         if (chat == null) {
@@ -589,6 +741,8 @@ class ConversationViewModel(
 
     private companion object {
         const val REQUEST_POLL_MS = 3_000L
+        /** How often the goal's line is read again, as on the web. */
+        const val GOAL_POLL_MS = 3_000L
         const val IDLE_LOOK_MS = 4_000L
         const val FOLLOW_RETRY_MS = 3_000L
         const val FOLLOW_RETRY_MOST_MS = 30_000L
@@ -612,9 +766,10 @@ fun markPersonRead(steps: List<LiveStep>, text: String): List<LiveStep> {
  * count, and neither does a question left unanswered by a stopped turn.
  */
 fun readLineIndex(lines: List<ChatMessage>, live: LiveTurn?): Int? {
-    val last = lines.indexOfLast { it.isUser }
+    // A command's lines are never the agent's to read: the eye goes on the last thing it was told.
+    val last = lines.indexOfLast { it.isUser && !it.local }
     if (last < 0) return null
-    val answeredInHistory = last < lines.lastIndex
+    val answeredInHistory = lines.drop(last + 1).any { !it.local }
     val workingOnIt = live != null && (live.answer.isNotEmpty() || live.thinking.isNotBlank() || live.steps.any { it !is LiveStep.Person })
     return last.takeIf { answeredInHistory || workingOnIt }
 }
