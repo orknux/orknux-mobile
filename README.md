@@ -67,6 +67,11 @@ accent, and `OrkIcons.kt` is generated from its SVGs by `scripts/generate_icons.
 `chat/TurnReader.kt` follows `api/chat.ts`, and `voice/` follows `VoiceMode.tsx`, so a workspace's voice settings
 mean the same thing on a phone.
 
+## Privacy
+
+The app talks to your Orknux server and nothing else; see [PRIVACY.md](PRIVACY.md). Publishing it on Google Play
+is described in [docs/store/PLAY.md](docs/store/PLAY.md).
+
 ## License
 
 [Apache License 2.0](LICENSE). The bundled Geist and JetBrains Mono fonts are under the SIL Open Font License; see

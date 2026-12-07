@@ -1,0 +1,3 @@
+• An Agents tab: every agent's settings, every grant included.
+• Commands in the chat box, completed as you type, and /goal.
+• Take a photo from the + button and send it to the agent.

@@ -62,6 +62,10 @@ One line per change, written for the person deciding whether to upgrade: the
 change and the one thing worth knowing about it. No issue numbers, no commit
 subjects. Show the user the entry before committing it.
 
+The Play Store's "What's new" is the same release in at most 500 characters:
+`fastlane/metadata/android/en-US/changelogs/<versionCode>.txt`, named by the new
+`versionCode`, a few bullet lines. Show it with the changelog entry.
+
 ## 3. Bump the version
 
 In `app/build.gradle.kts`, both of them:
@@ -86,15 +90,23 @@ anything but an emulator, because it clears the app's data. Never take these
 pictures against a real server or from the user's phone: this repository is
 public, and a real chat in a screenshot is published with the release.
 
+Then the store's pictures, from the same screenshots:
+```
+python scripts/store_graphics.py
+```
+It writes `fastlane/metadata/android/en-US/images/`: the icon, the feature graphic,
+and `phoneScreenshots/`, the screenshots widened to the 2:1 the store accepts.
+
 **Look at every picture** before committing it. A screen added this release gets a
-step in the script, data in the server, and a line in the README's gallery.
+step in the script, data in the server, a line in the README's gallery, and a place
+in `SCREENS` in `store_graphics.py` if it belongs in the store listing.
 
 ## 5. Commit and tag
 
 One commit. No `Co-Authored-By` trailer.
 
 ```
-git add CHANGELOG.md app/build.gradle.kts docs/screens
+git add CHANGELOG.md app/build.gradle.kts docs/screens fastlane/metadata
 git commit        # subject "X.Y.Z: <headline of the release>", body: a short paragraph on what it brings
 git tag vX.Y.Z
 ```
@@ -117,8 +129,8 @@ gh run watch <id> -R orknux/orknux-mobile --exit-status
 ```
 
 Run the watch in the background and report when it ends. The jobs, in order:
-`build` (unit tests and a debug APK) -> `release` (signs the APK and creates the
-GitHub release). Do not create the release by hand: a hand-made one carries no
+`build` (unit tests and a debug APK) -> `release` (signs the APK and the Play
+bundle, and creates the GitHub release with both). Do not create the release by hand: a hand-made one carries no
 signed APK.
 
 **A red job:** read its log (`gh run view <id> --log-failed`), report the failure
@@ -128,7 +140,8 @@ that has been pushed.
 ## 8. The GitHub release
 
 CI makes it, named `vX.Y.Z`, with that version's changelog section as its notes,
-the screenshots from `docs/screens` at that tag, and `orknux-mobile-X.Y.Z.apk`.
+the screenshots from `docs/screens` at that tag, `orknux-mobile-X.Y.Z.apk` and
+`orknux-mobile-X.Y.Z.aab`.
 Check it rather than assume it:
 ```
 gh release view vX.Y.Z -R orknux/orknux-mobile --json name,body,assets --jq '{name, notes: (.body|length), assets: [.assets[].name]}'
@@ -136,6 +149,11 @@ gh release view vX.Y.Z -R orknux/orknux-mobile --json name,body,assets --jq '{na
 Then look at the release page: the screenshots must actually draw.
 
 ## 9. After it ships
+
+- **The Play Store** takes the `.aab` from the GitHub release; the user uploads it in
+  the Play Console (`docs/store/PLAY.md` says where), with that version's
+  `changelogs/<versionCode>.txt` as its notes. Offer to walk through it; never
+  upload on their behalf without being asked.
 
 - Install the released APK on the user's phone only if they ask:
   it is signed with the release key, so Android refuses it over a debug build

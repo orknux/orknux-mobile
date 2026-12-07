@@ -31,6 +31,11 @@ android {
     buildTypes {
         release {
             if (keystore != null) signingConfig = signingConfigs.getByName("release")
+            // Shrunk for the store: unused code and resources go, and what is left is renamed. The libraries
+            // bring their own keep rules (kotlinx.serialization's among them); ours are in proguard-rules.pro.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
     buildFeatures { compose = true }
