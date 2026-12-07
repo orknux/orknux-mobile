@@ -1,5 +1,6 @@
 package io.mszymanski.orknux.mobile.feed
 
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -267,16 +268,24 @@ internal fun SummarizeControls(state: FeedsState, writing: Boolean, shown: Boole
             Choice(answerer?.name ?: "No model", Modifier.weight(1f), state.answerers.map { it.key to (if (it.agent) "${it.name} · agent" else it.name) }, model::chooseAnswerer)
             Choice(state.depth.label, Modifier, FeedSummaryDepth.entries.map { it.name to it.label }) { model.chooseDepth(FeedSummaryDepth.valueOf(it)) }
         }
-        SecondaryButton(
-            when {
-                writing -> "Summarizing…"
-                shown -> "Summarize again"
-                else -> "Summarize"
-            },
-            onSummarize,
-            Modifier.fillMaxWidth(),
-            enabled = !writing && state.answeredBy != null,
-        )
+        // Drawn as the pickers above it are, so the three line up: same border, corners and padding.
+        val enabled = !writing && state.answeredBy != null
+        Box(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(Ork.radius6)).background(Ork.surfaceRaised)
+                .border(1.dp, Ork.border, RoundedCornerShape(Ork.radius6))
+                .clickable(enabled = enabled, role = Role.Button, onClick = onSummarize).padding(horizontal = 10.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                when {
+                    writing -> "Summarizing…"
+                    shown -> "Summarize again"
+                    else -> "Summarize"
+                },
+                style = MaterialTheme.typography.labelLarge,
+                color = if (enabled) Ork.textPrimary else Ork.textMuted,
+            )
+        }
     }
 }
 
