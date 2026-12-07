@@ -43,16 +43,15 @@ import androidx.navigation.compose.navigation
 import androidx.navigation.navArgument
 import io.mszymanski.orknux.mobile.chat.ChatApi
 import io.mszymanski.orknux.mobile.chat.Workspace
-import io.mszymanski.orknux.mobile.chat.WorkspacePicker
 import io.mszymanski.orknux.mobile.design.AvatarIcon
 import io.mszymanski.orknux.mobile.design.Banner
 import io.mszymanski.orknux.mobile.design.Ork
 import io.mszymanski.orknux.mobile.design.OrkField
 import io.mszymanski.orknux.mobile.design.OrkIcons
-import io.mszymanski.orknux.mobile.design.OrknuxLockup
 import io.mszymanski.orknux.mobile.design.SectionLabel
 import io.mszymanski.orknux.mobile.design.Tag
 import io.mszymanski.orknux.mobile.shell.Perspective
+import io.mszymanski.orknux.mobile.shell.PerspectiveMenu
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -74,7 +73,6 @@ val AgentsPerspective = Perspective(
     route = "agents",
     label = "Agents",
     icon = OrkIcons.Bot,
-    topLevelRoutes = setOf(LIST),
 ) { context ->
     navigation(startDestination = LIST, route = "agents") {
         composable(LIST) { entry ->
@@ -82,10 +80,10 @@ val AgentsPerspective = Perspective(
             val api = remember(context.client) { AgentApi(context.client) }
             val model: AgentListViewModel = viewModel(
                 factory = viewModelFactory {
-                    initializer { AgentListViewModel(chats, api, context.session.lastWorkspace) { context.session.lastWorkspace = it } }
+                    initializer { AgentListViewModel(chats, api, { context.session.lastWorkspace }) { context.session.lastWorkspace = it } }
                 },
             )
-            AgentListScreen(model) { workspace, agent -> context.navController.navigate(agentSettingsRoute(workspace, agent)) }
+            AgentListScreen(model, context.switchTo) { workspace, agent -> context.navController.navigate(agentSettingsRoute(workspace, agent)) }
         }
         composable(
             "agents/{workspace}/{agent}",
@@ -119,18 +117,18 @@ data class AgentListState(
 class AgentListViewModel(
     private val chats: ChatApi,
     private val api: AgentApi,
-    initialWorkspace: String?,
+    private val rememberedWorkspace: () -> String?,
     private val rememberWorkspace: (String) -> Unit,
 ) : ViewModel() {
     private val _state = MutableStateFlow(AgentListState())
     val state: StateFlow<AgentListState> = _state.asStateFlow()
-    private var wanted = initialWorkspace
 
     fun refresh() {
         viewModelScope.launch {
             _state.update { it.copy(refreshing = true) }
             try {
                 val workspaces = chats.workspaces()
+                val wanted = rememberedWorkspace()
                 val chosen = workspaces.firstOrNull { it.id == wanted } ?: workspaces.firstOrNull()
                 val agents = chosen?.let { api.agents(it.id) }.orEmpty()
                 _state.update { it.copy(workspaces = workspaces, workspace = chosen, agents = agents, error = null) }
@@ -145,7 +143,6 @@ class AgentListViewModel(
     }
 
     fun chooseWorkspace(workspace: Workspace) {
-        wanted = workspace.id
         rememberWorkspace(workspace.id)
         _state.update { it.copy(workspace = workspace, agents = null) }
         refresh()
@@ -154,7 +151,7 @@ class AgentListViewModel(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AgentListScreen(model: AgentListViewModel, onOpen: (workspaceId: String, agentId: String) -> Unit) {
+private fun AgentListScreen(model: AgentListViewModel, onPerspective: (Perspective) -> Unit, onOpen: (workspaceId: String, agentId: String) -> Unit) {
     val state by model.state.collectAsState()
     var query by rememberSaveable { mutableStateOf("") }
     LifecycleResumeEffect(Unit) {
@@ -164,13 +161,11 @@ private fun AgentListScreen(model: AgentListViewModel, onOpen: (workspaceId: Str
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(16.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OrknuxLockup()
+            PerspectiveMenu("agents", state.workspace, state.workspaces, model::chooseWorkspace, onPerspective)
             Spacer(Modifier.weight(1f))
         }
         HorizontalDivider(color = Ork.border)
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            WorkspacePicker(state.workspace, state.workspaces, model::chooseWorkspace)
-            SectionLabel("Agents")
             OrkField(query, { query = it }, "Search agents…", leading = OrkIcons.Search)
             state.error?.let { Banner(it) }
         }

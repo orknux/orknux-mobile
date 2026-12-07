@@ -24,14 +24,13 @@ val ChatPerspective = Perspective(
     route = "chat",
     label = "Chat",
     icon = OrkIcons.Message,
-    topLevelRoutes = setOf(LIST),
 ) { context ->
     navigation(startDestination = LIST, route = "chat") {
         composable(LIST) {
             val api = remember(context.client) { ChatApi(context.client) }
             val model: ChatListViewModel = viewModel(
                 factory = viewModelFactory {
-                    initializer { ChatListViewModel(api, context.session.lastWorkspace) { context.session.lastWorkspace = it } }
+                    initializer { ChatListViewModel(api, { context.session.lastWorkspace }) { context.session.lastWorkspace = it } }
                 },
             )
             ChatListScreen(
@@ -41,6 +40,7 @@ val ChatPerspective = Perspective(
                 onNew = { workspace -> context.navController.navigate("chat/$workspace/$NEW") },
                 onOptions = { context.navController.navigate(OPTIONS_ROUTE) },
                 onSignOut = context.session::signOut,
+                onPerspective = context.switchTo,
             )
         }
         composable(

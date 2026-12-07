@@ -1,11 +1,14 @@
 package io.mszymanski.orknux.mobile.signin
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
@@ -27,12 +30,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import io.mszymanski.orknux.mobile.core.AppSession
 import io.mszymanski.orknux.mobile.core.AuthMethod
+import io.mszymanski.orknux.mobile.core.LocalNetwork
 import io.mszymanski.orknux.mobile.core.ServerAddress
 import io.mszymanski.orknux.mobile.design.Banner
 import io.mszymanski.orknux.mobile.design.FieldLabel
@@ -58,6 +63,9 @@ fun SignInScreen(session: AppSession, notice: String?) {
     var useToken by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    // Whether to offer the local network permission: refused, or a connection failed without it.
+    var offerLocal by remember { mutableStateOf(false) }
 
     fun attempt(act: suspend () -> Unit) {
         busy = true
@@ -66,10 +74,45 @@ fun SignInScreen(session: AppSession, notice: String?) {
             try {
                 act()
             } catch (failure: IOException) {
-                error = failure.message ?: "That did not work."
+                val said = failure.message ?: "That did not work."
+                if (LocalNetwork.granted(context)) {
+                    error = said
+                } else {
+                    // Android drops the connection without saying why; a server on the LAN looks like no server at all.
+                    error = "$said ${LocalNetwork.MAYBE_REFUSED}"
+                    offerLocal = true
+                }
             } finally {
                 busy = false
             }
+        }
+    }
+
+    fun reach(normal: String) {
+        attempt {
+            val found = session.authMethod(normal)
+            if (found.noSignIn) {
+                session.signInWith(normal, null)
+            } else {
+                base = normal
+                method = found
+                useToken = !found.takesPassword
+            }
+        }
+    }
+
+    var waiting by remember { mutableStateOf<String?>(null) }
+    val askLocal = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        val next = waiting
+        waiting = null
+        if (allowed) {
+            offerLocal = false
+            error = null
+            if (next != null) reach(next) else busy = false
+        } else {
+            busy = false
+            error = LocalNetwork.REFUSED
+            offerLocal = true
         }
     }
 
@@ -79,14 +122,15 @@ fun SignInScreen(session: AppSession, notice: String?) {
             error = "That does not look like an address."
             return
         }
-        attempt {
-            val found = session.authMethod(normal)
-            if (found.noSignIn) {
-                session.signInWith(normal, null)
+        busy = true
+        error = null
+        scope.launch {
+            // Asked before the first connection, which Android would otherwise drop in silence.
+            if (LocalNetwork.mustAsk(context, normal)) {
+                waiting = normal
+                askLocal.launch(LocalNetwork.PERMISSION)
             } else {
-                base = normal
-                method = found
-                useToken = !found.takesPassword
+                reach(normal)
             }
         }
     }
@@ -117,6 +161,16 @@ fun SignInScreen(session: AppSession, notice: String?) {
                         )
                     }
                     Messages(notice, error)
+                    if (offerLocal && !LocalNetwork.granted(context)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SecondaryButton("Allow local network", {
+                                waiting = ServerAddress.normalise(address)
+                                busy = true
+                                askLocal.launch(LocalNetwork.PERMISSION)
+                            }, Modifier.weight(1f), compact = true)
+                            SecondaryButton("Settings", { LocalNetwork.openSettings(context) }, compact = true)
+                        }
+                    }
                     PrimaryButton(if (busy) "Connecting…" else "Continue", ::connect, Modifier.fillMaxWidth(), enabled = !busy && address.isNotBlank())
                 } else {
                     Heading("Sign in", server)

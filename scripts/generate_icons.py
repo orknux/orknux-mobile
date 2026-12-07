@@ -13,6 +13,8 @@ ICONS = {
     "Plus": "plus", "Refresh": "refresh-cw", "Search": "search", "Send": "send", "Stop": "square",
     "Trash": "trash-2", "Volume": "volume-2", "Alert": "alert-triangle", "Close": "x-circle",
     "Message": "message-square", "File": "file-text", "User": "user", "Brain": "brain", "Eye": "eye",
+    "Bookmark": "bookmark", "BookmarkFilled": "bookmark-filled", "Sparkles": "sparkles", "Rss": "rss",
+    "ExternalLink": "external-link", "ListChecks": "list-checks", "Newspaper": "newspaper", "Pin": "pin",
 }
 NS = "{http://www.w3.org/2000/svg}"
 

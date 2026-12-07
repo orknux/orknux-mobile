@@ -51,7 +51,8 @@ import io.mszymanski.orknux.mobile.design.OrkField
 import io.mszymanski.orknux.mobile.design.OrkIcons
 import io.mszymanski.orknux.mobile.design.Ork
 import io.mszymanski.orknux.mobile.design.OrkIconButton
-import io.mszymanski.orknux.mobile.design.OrknuxLockup
+import io.mszymanski.orknux.mobile.shell.Perspective
+import io.mszymanski.orknux.mobile.shell.PerspectiveMenu
 import io.mszymanski.orknux.mobile.design.PrimaryButton
 import io.mszymanski.orknux.mobile.design.SecondaryButton
 import io.mszymanski.orknux.mobile.design.SectionLabel
@@ -70,6 +71,7 @@ fun ChatListScreen(
     onNew: (workspaceId: String) -> Unit,
     onOptions: () -> Unit,
     onSignOut: () -> Unit,
+    onPerspective: (Perspective) -> Unit,
 ) {
     val state by model.state.collectAsState()
     var query by rememberSaveable { mutableStateOf("") }
@@ -90,14 +92,13 @@ fun ChatListScreen(
             Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            OrknuxLockup()
+            PerspectiveMenu("chat", state.workspace, state.workspaces, model::chooseWorkspace, onPerspective)
             Spacer(Modifier.weight(1f))
             UserMenu(userName, onOptions) { signingOut = true }
         }
         HorizontalDivider(color = Ork.border)
 
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            WorkspacePicker(state.workspace, state.workspaces, model::chooseWorkspace)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 SectionLabel("User chats", Modifier.weight(1f))
                 PrimaryButton("+ New", { state.workspace?.let { onNew(it.id) } }, enabled = state.workspace != null, compact = true)
@@ -210,33 +211,6 @@ private fun UnreadPill(count: Int) {
         contentAlignment = Alignment.Center,
     ) {
         Text(if (count > 9) "9+" else count.toString(), style = MaterialTheme.typography.labelSmall, color = Ork.unreadFg)
-    }
-}
-
-@Composable
-internal fun WorkspacePicker(current: Workspace?, all: List<Workspace>, onChoose: (Workspace) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(Ork.radius6)).background(Ork.surfaceRaised)
-                .border(1.dp, Ork.border, RoundedCornerShape(Ork.radius6))
-                .clickable(enabled = all.size > 1) { open = true }.padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            InitialsTile(current?.name.orEmpty())
-            Text(current?.name ?: "…", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (all.size > 1) Icon(OrkIcons.ChevronDown, null, Modifier.size(18.dp), tint = Ork.textSecondary)
-        }
-        DropdownMenu(open, { open = false }, containerColor = Ork.surfaceRaised) {
-            all.forEach { workspace ->
-                DropdownMenuItem(
-                    text = { Text(workspace.name) },
-                    leadingIcon = { InitialsTile(workspace.name) },
-                    onClick = { open = false; onChoose(workspace) },
-                )
-            }
-        }
     }
 }
 

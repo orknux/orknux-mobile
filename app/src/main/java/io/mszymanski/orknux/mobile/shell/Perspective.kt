@@ -13,18 +13,18 @@ class PerspectiveContext(
     /** Read while drawing: it arrives after the graph is built, and the graph is only built once. */
     val userName: () -> String?,
     val navController: NavController,
+    /** Goes to another perspective, keeping where each one was, as the top-left menu does. */
+    val switchTo: (Perspective) -> Unit,
 )
 
 /**
  * One of the product's top-level areas, as in the web client's top bar: Chat,
  * Flow, Workspace and so on. Adding one means writing its screens and listing it
- * in [Perspectives]; the shell draws the bar once there are two to choose between.
+ * in [Perspectives]; the top-left [PerspectiveMenu] of its first screen goes to the others.
  */
 class Perspective(
     val route: String,
     val label: String,
     val icon: ImageVector,
-    /** The routes whose screen shows the bar; a conversation takes the whole height. */
-    val topLevelRoutes: Set<String>,
     val graph: NavGraphBuilder.(PerspectiveContext) -> Unit,
 )

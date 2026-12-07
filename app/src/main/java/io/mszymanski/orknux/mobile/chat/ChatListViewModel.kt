@@ -23,12 +23,11 @@ data class ChatListState(
 
 class ChatListViewModel(
     private val api: ChatApi,
-    initialWorkspace: String?,
+    private val rememberedWorkspace: () -> String?,
     private val rememberWorkspace: (String) -> Unit,
 ) : ViewModel() {
     private val _state = MutableStateFlow(ChatListState())
     val state: StateFlow<ChatListState> = _state.asStateFlow()
-    private var wanted = initialWorkspace
 
     /** While the list is in view: quietly, because nobody asked and a failed look is no news. */
     suspend fun keepFresh() {
@@ -47,6 +46,7 @@ class ChatListViewModel(
             _state.update { it.copy(refreshing = true) }
             try {
                 val workspaces = api.workspaces()
+                val wanted = rememberedWorkspace()
                 val chosen = workspaces.firstOrNull { it.id == wanted } ?: workspaces.firstOrNull()
                 // A chat opened and never spoken in is nothing to come back to; it is made on opening, and a killed app cannot tidy it up.
                 val chats = chosen?.let { api.sessions(it.id) }.orEmpty().filter { it.lastMessageAt != null }
@@ -62,7 +62,6 @@ class ChatListViewModel(
     }
 
     fun chooseWorkspace(workspace: Workspace) {
-        wanted = workspace.id
         rememberWorkspace(workspace.id)
         _state.update { it.copy(workspace = workspace, chats = null) }
         refresh()

@@ -1,15 +1,10 @@
 package io.mszymanski.orknux.mobile.shell
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.size
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -19,24 +14,43 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.navigation.NavDestination.Companion.hierarchy
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.TextButton
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import io.mszymanski.orknux.mobile.design.Banner
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
-import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import io.mszymanski.orknux.mobile.agent.AgentsPerspective
 import io.mszymanski.orknux.mobile.chat.ChatPerspective
 import io.mszymanski.orknux.mobile.core.AppSession
+import io.mszymanski.orknux.mobile.core.LocalNetwork
 import io.mszymanski.orknux.mobile.core.OrknuxClient
 import io.mszymanski.orknux.mobile.design.Ork
+import io.mszymanski.orknux.mobile.feed.FeedsPerspective
 import io.mszymanski.orknux.mobile.design.OrknuxTheme
 import io.mszymanski.orknux.mobile.design.Sky
 import io.mszymanski.orknux.mobile.signin.SignInScreen
 
-/** Every perspective this app has. The next one goes here. */
-val Perspectives: List<Perspective> = listOf(ChatPerspective, AgentsPerspective)
+/** How many perspectives, from the first, are in the bottom bar until somebody pins or unpins one. */
+private const val PINNED_BY_DEFAULT = 5
+
+/** Every perspective this app has, in the order the top-left menu lists them. The next one goes here. */
+val Perspectives: List<Perspective> = listOf(ChatPerspective, FeedsPerspective, AgentsPerspective)
 
 @Composable
 fun OrknuxRoot(session: AppSession) {
@@ -60,31 +74,60 @@ private fun Shell(session: AppSession, client: OrknuxClient) {
     var userName by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(client) { userName = runCatching { session.user(client).name }.getOrNull() }
 
-    val entry by navController.currentBackStackEntryAsState()
-    val route = entry?.destination?.route
-    val showBar = Perspectives.size > 1 && Perspectives.any { route in it.topLevelRoutes }
+    // Signed in before the app asked for the local network - an update onto Android 17 - is asked now; the screens
+    // read again when the question closes, as they do on every return.
+    val context = LocalContext.current
+    var localRefused by remember { mutableStateOf(false) }
+    val askLocal = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { localRefused = !it }
+    LaunchedEffect(client.base) { if (LocalNetwork.mustAsk(context, client.base)) askLocal.launch(LocalNetwork.PERMISSION) }
+    // Given in Settings after all: the banner goes when the app is back.
+    LifecycleResumeEffect(Unit) {
+        if (LocalNetwork.granted(context)) localRefused = false
+        onPauseOrDispose { }
+    }
+
+    // To another perspective, keeping where each one was: from the menu and from the bar alike.
+    val switchTo: (Perspective) -> Unit = remember(navController) {
+        { perspective ->
+            navController.navigate(perspective.route) {
+                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                launchSingleTop = true
+                restoreState = true
+            }
+        }
+    }
 
     Box(Modifier.fillMaxSize()) {
         Sky(Modifier.fillMaxSize(), strength = 0.45f, washAt = 0f)
         Column(Modifier.fillMaxSize()) {
+            if (localRefused) {
+                Column(Modifier.statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 8.dp)) {
+                    Banner(LocalNetwork.REFUSED)
+                    TextButton({ LocalNetwork.openSettings(context) }) { Text("Open Settings", color = Ork.accent) }
+                }
+            }
+            val chosen by session.pinned.collectAsState()
+            val pinned = chosen ?: Perspectives.take(PINNED_BY_DEFAULT).map { it.route }.toSet()
+            val entry by navController.currentBackStackEntryAsState()
+            val destination = entry?.destination
+            // On a perspective's first screen only: a conversation or a settings page takes the whole height.
+            val home = destination != null && destination.parent?.startDestinationRoute == destination.route &&
+                Perspectives.any { it.route == destination.parent?.route }
+            val bar = Perspectives.filter { it.route in pinned }
+            CompositionLocalProvider(LocalPins provides Pins(pinned) { route, on -> session.pin(if (on) pinned + route else pinned - route) }) {
             NavHost(navController, startDestination = Perspectives.first().route, Modifier.weight(1f)) {
-                val context = PerspectiveContext(session, client, { userName }, navController)
+                val context = PerspectiveContext(session, client, { userName }, navController, switchTo)
                 Perspectives.forEach { perspective -> perspective.graph(this, context) }
                 composable(OPTIONS_ROUTE) { OptionsScreen(session, onBack = { navController.popBackStack() }) }
             }
-            if (showBar) {
+            }
+            if (home && bar.isNotEmpty()) {
                 HorizontalDivider(color = Ork.border)
                 NavigationBar(containerColor = Ork.surface, modifier = Modifier.navigationBarsPadding()) {
-                    Perspectives.forEach { perspective ->
+                    bar.forEach { perspective ->
                         NavigationBarItem(
-                            selected = entry?.destination?.hierarchy?.any { it.route == perspective.route } == true,
-                            onClick = {
-                                navController.navigate(perspective.route) {
-                                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            },
+                            selected = destination?.hierarchy?.any { it.route == perspective.route } == true,
+                            onClick = { switchTo(perspective) },
                             icon = { Icon(perspective.icon, null, Modifier.size(20.dp)) },
                             label = { Text(perspective.label) },
                             colors = NavigationBarItemDefaults.colors(

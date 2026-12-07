@@ -82,6 +82,14 @@ $E shot "$OUT/5-plan.png"
 $E key KEYCODE_BACK
 pause 2
 
+press ' Feeds$' 4
+$E shot "$OUT/10-feeds.png"
+press 'How we cut the nightly billing export' 4
+press ' Summarize$' 5
+$E shot "$OUT/11-article.png"
+$E key KEYCODE_BACK
+pause 2
+
 press ' Agents$' 3
 $E shot "$OUT/7-agents.png"
 press 'Support responder$' 4

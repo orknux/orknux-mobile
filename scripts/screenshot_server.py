@@ -19,6 +19,11 @@ WORKSPACE = {
     "id": "1", "name": "Northwind Support", "transcriptionModelId": "2", "speechModelId": "3",
     "voiceButtonHidden": False,
 }
+# A second workspace for the top-left menu to switch to; WORKSPACES=12 lists more, to see its search.
+MORE_WORKSPACES = [{**WORKSPACE, "id": str(i + 2), "name": name} for i, name in enumerate(
+    ["Northwind Sales", "Billing operations", "Customer research", "Field service", "Finance close", "Hiring",
+     "Infrastructure", "Legal review", "Marketing site", "Partner programme", "Product docs", "Quality",
+     "Release train", "Security"][:max(1, int(os.environ.get("WORKSPACES", 2)) - 1)])]
 AGENTS = [
     {"id": "1", "name": AGENT, "enabled": True, "modelId": "1", "modelName": "Flash",
      "description": "Answers customers and keeps the billing runs in view."},
@@ -110,7 +115,146 @@ PLAN = {
 }
 
 
+def ago(minutes):
+    """An instant that many minutes before the server started, so the list's ages read as a morning's news."""
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - minutes * 60))
+
+
+# The feeds: invented publications, so nothing here is anybody's real news.
+FEED_SOURCES = [
+    {"id": "1", "workspaceId": "1", "kind": "RSS", "name": "Northwind engineering", "url": "https://engineering.northwind.example/feed.xml",
+     "siteUrl": "https://engineering.northwind.example", "lastFetchedAt": ago(12), "lastError": None, "updateEvery": "DEFAULT",
+     "defaultUpdateMinutes": 30},
+    {"id": "2", "workspaceId": "1", "kind": "RSS", "name": "Payments weekly", "url": "https://payments-weekly.example/rss",
+     "siteUrl": "https://payments-weekly.example", "lastFetchedAt": ago(40), "lastError": None, "updateEvery": "HOUR",
+     "defaultUpdateMinutes": 30},
+    {"id": "3", "workspaceId": "1", "kind": "SEARCH", "name": "Chargeback rules", "url": None, "query": "chargeback rule changes",
+     "news": True, "lastFetchedAt": ago(95), "lastError": None, "updateEvery": "HOURS_6", "defaultUpdateMinutes": 30},
+    {"id": "4", "workspaceId": "1", "kind": "RSS", "name": "Support ops digest", "url": "https://support-ops.example/feed",
+     "lastFetchedAt": ago(300), "lastError": "The feed answered 503 Service Unavailable.", "updateEvery": "DEFAULT",
+     "defaultUpdateMinutes": 30},
+]
+FEED_ITEMS = [
+    {"id": "101", "sourceId": "1", "title": "How we cut the nightly billing export from forty minutes to six",
+     "summary": "Batching the ledger reads and streaming the CSV instead of building it in memory.", "author": "Dana Whitfield", "at": 31},
+    {"id": "102", "sourceId": "2", "title": "Card networks publish the 2027 dispute timelines",
+     "summary": "Shorter windows for merchants to answer, and a new pre-dispute step.", "author": None, "at": 58},
+    {"id": "103", "sourceId": "3", "title": "What the new chargeback evidence rules mean for subscriptions",
+     "summary": "Proof of cancellation flows now counts as compelling evidence.", "author": None, "at": 140},
+    {"id": "104", "sourceId": "1", "title": "Retiring the legacy webhook without waking anyone up",
+     "summary": "Two callers, one week of shadow traffic, and a switch nobody noticed.", "author": "Sam Okafor", "at": 300, "read": True},
+    {"id": "105", "sourceId": "2", "title": "Refund fraud is moving to the support desk",
+     "summary": "Social engineering of agents now outpaces stolen cards in three surveys.", "author": None, "at": 600, "bookmarked": True},
+    {"id": "106", "sourceId": "4", "title": "Writing macros customers do not recognise as macros",
+     "summary": "Short, specific, and with one question at the end.", "author": "Priya Nair", "at": 1500, "read": True},
+    {"id": "107", "sourceId": "1", "title": "Our on-call handbook, one year in",
+     "summary": "What we kept, what we dropped, and the page we wish we had written first.", "author": "Dana Whitfield", "at": 2900, "read": True},
+    {"id": "108", "sourceId": "2", "title": "Instant payouts: the reconciliation nobody budgets for",
+     "summary": "Faster money means more partial states to explain.", "author": None, "at": 4400},
+]
+for one in FEED_ITEMS:
+    source = next(s for s in FEED_SOURCES if s["id"] == one["sourceId"])
+    one.update({"sourceName": source["name"], "link": (source.get("siteUrl") or "https://news.example") + "/" + one["id"],
+                "imageUrl": None, "publishedAt": ago(one.pop("at")), "read": one.get("read", False),
+                "bookmarked": one.get("bookmarked", False), "discussionUrl": None, "points": None, "commentCount": None})
+FEED_SUMMARIES = {}
+ARTICLE = """<p>Every night at two the export read each ledger row on its own, built the whole file in memory, and
+only then wrote it out. With the customer base three times what it was when it was written, that took forty minutes
+and, twice last month, the whole of the box's memory.</p>
+<h2>What changed</h2>
+<ul><li>Ledger rows are read a thousand at a time, ordered by account.</li>
+<li>The CSV is streamed to storage as it is written, so memory stays flat.</li>
+<li>Accounts with no movement since the last run are skipped.</li></ul>
+<blockquote>The export now finishes in six minutes, and the alert that woke support twice last month has not fired since.</blockquote>
+<p>The <a href="https://engineering.northwind.example/billing">billing runs page</a> shows each night's run and how it ended.</p>
+<pre><code>batch_size = 1000
+stream_to = "exports/billing/{date}.csv"</code></pre>"""
+
+
+def feed_sources():
+    for source in FEED_SOURCES:
+        mine = [i for i in FEED_ITEMS if i["sourceId"] == source["id"]]
+        source.update({"itemCount": len(mine), "unreadCount": sum(1 for i in mine if not i["read"])})
+        source.setdefault("query", None)
+        source.setdefault("news", False)
+        source.setdefault("workflowId", None)
+        source.setdefault("workflowName", None)
+        source.setdefault("siteUrl", None)
+    return FEED_SOURCES
+
+
+def feed_answer(query, variables):
+    """The feeds' questions, or None for any other."""
+    if "summarizeFeedItems" in query:
+        return {"summarizeFeedItems": "- **Billing** - the nightly export now takes six minutes.\n"
+                                      "- **Disputes** - card networks shorten the windows to answer, and add a pre-dispute step.\n"
+                                      "- **Fraud** - refund fraud is moving from stolen cards to talking support agents round."}
+    if "summarizeFeedItem" in query:
+        text = {"GIST": "The billing export streams its file now, and takes six minutes instead of forty.",
+                "BRIEF": "The nightly billing export used to read rows one by one and hold the whole file in memory.\n\n"
+                         "- Rows are now read a thousand at a time.\n- The CSV streams to storage as it is written.\n"
+                         "- Idle accounts are skipped.\n\nIt finishes in six minutes, and the memory alert has not fired since.",
+                }.get(variables.get("d"), "A longer summary of the article, in a few paragraphs.")
+        FEED_SUMMARIES[(variables["i"], variables["a"], variables.get("d"))] = text
+        return {"summarizeFeedItem": text}
+    if "feedSummary(" in query:
+        return {"feedSummary": FEED_SUMMARIES.get((variables["i"], variables["a"], variables.get("d")))}
+    if "markFeedItemRead" in query or "bookmarkFeedItem" in query:
+        item = next(i for i in FEED_ITEMS if i["id"] == variables["i"])
+        if "markFeedItemRead" in query:
+            item["read"] = variables["r"]
+            return {"markFeedItemRead": item}
+        item["bookmarked"] = variables["b"]
+        return {"bookmarkFeedItem": item}
+    if "markFeedRead" in query:
+        hit = [i for i in FEED_ITEMS if variables.get("s") in (None, i["sourceId"]) and not i["read"]]
+        for i in hit:
+            i["read"] = True
+        return {"markFeedRead": len(hit)}
+    if "refreshFeeds" in query:
+        return {"refreshFeeds": feed_sources()}
+    if "refreshFeedSource" in query:
+        return {"refreshFeedSource": next(s for s in feed_sources() if s["id"] == variables["i"])}
+    if "feedPreview" in query:
+        url = variables["u"]
+        if "." not in url:
+            raise ValueError("That address leads to no feed: it is not an address.")
+        return {"feedPreview": {"url": url if url.startswith("http") else "https://" + url, "title": "Field notes",
+                                "siteUrl": None, "titles": ["Notes from a week of answering refunds", "The macro we deleted"]}}
+    if "addFeedSource" in query:
+        given = variables["input"]
+        source = {"id": str(len(FEED_SOURCES) + 10), "workspaceId": "1", "kind": "RSS", "name": given.get("name") or "Field notes",
+                  "url": given["url"], "lastFetchedAt": ago(0), "lastError": None, "updateEvery": "DEFAULT", "defaultUpdateMinutes": 30}
+        FEED_SOURCES.append(source)
+        return {"addFeedSource": next(s for s in feed_sources() if s is source)}
+    if "updateFeedSource" in query:
+        source = next(s for s in FEED_SOURCES if s["id"] == variables["i"])
+        for key, field in (("n", "name"), ("u", "url"), ("e", "updateEvery")):
+            if variables.get(key) is not None:
+                source[field] = variables[key]
+        return {"updateFeedSource": next(s for s in feed_sources() if s is source)}
+    if "deleteFeedSource" in query:
+        FEED_SOURCES[:] = [s for s in FEED_SOURCES if s["id"] != variables["i"]]
+        FEED_ITEMS[:] = [i for i in FEED_ITEMS if i["sourceId"] != variables["i"]]
+        return {"deleteFeedSource": True}
+    if "feedSources" in query:
+        return {"feedSources": feed_sources()}
+    if "feedItems" in query:
+        words = (variables.get("q") or "").lower().split()
+        found = [i for i in FEED_ITEMS if variables.get("s") in (None, i["sourceId"])
+                 and all(w in (i["title"] + " " + (i["summary"] or "")).lower() for w in words)]
+        return {"feedItems": {"items": found, "page": variables.get("p", 0), "size": 50, "hasMore": False}}
+    if "feedArticle" in query:
+        item = next(i for i in FEED_ITEMS if i["id"] == variables["i"])
+        html = ARTICLE if item["id"] == "101" else f"<p>{item['summary']}</p><p>The rest of the article, as the page has it.</p>"
+        return {"feedArticle": {"html": html, "text": "", "fromFeed": False, "problem": None}}
+    return None
+
+
 def answer(query, variables):
+    fed = feed_answer(query, variables)
+    if fed is not None:
+        return fed
     if "agent(id" in query:
         return {"agent": AGENT_SETTINGS if variables.get("id") == "1" else {**AGENT_SETTINGS, **AGENTS[int(variables["id"]) - 1], "tools": [], "requiredTools": []}}
     if "sharedModels" in query:
@@ -152,7 +296,7 @@ def answer(query, variables):
     if "chatGoal" in query:
         return {"chatGoal": None}
     if "workspaces(" in query:
-        return {"workspaces": {"content": [WORKSPACE]}}
+        return {"workspaces": {"content": [WORKSPACE] + MORE_WORKSPACES}}
     if "workspaceAgents" in query:
         return {"workspaceAgents": {"content": AGENTS}}
     if "workspace(" in query:

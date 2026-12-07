@@ -85,6 +85,29 @@ class AppSession(context: Context) {
         get() = store.get(KEY_THINKING_PITCH)?.toIntOrNull() ?: DEFAULT_PITCH_HZ
         set(value) = store.put(KEY_THINKING_PITCH, value.toString())
 
+    /** Who writes a feed entry's summary, `agent:<id>` or `model:<id>`, as the web remembers it per browser. */
+    var feedAnswerer: String?
+        get() = store.get(KEY_FEED_ANSWERER)
+        set(value) = store.put(KEY_FEED_ANSWERER, value)
+
+    /** How long a feed summary is: GIST, BRIEF or DETAILED. */
+    var feedDepth: String?
+        get() = store.get(KEY_FEED_DEPTH)
+        set(value) = store.put(KEY_FEED_DEPTH, value)
+
+    /**
+     * The perspectives pinned to the bottom bar, by route, in no order: the bar keeps the menu's. Null until somebody
+     * pins or unpins one, which the shell reads as its default. About this phone.
+     */
+    private val _pinned = MutableStateFlow(store.get(KEY_PINNED)?.split(',')?.filter(String::isNotBlank)?.toSet())
+    val pinned: StateFlow<Set<String>?> = _pinned.asStateFlow()
+
+    fun pin(routes: Set<String>) {
+        _pinned.value = routes
+        // A lone comma keeps "none pinned" apart from "never chosen".
+        store.put(KEY_PINNED, routes.joinToString(",").ifEmpty { "," })
+    }
+
     init {
         val base = lastServer
         if (base != null && store.get(KEY_SIGNED_IN) != null) use(build(base, store.get(KEY_TOKEN), keepCookies = true))
@@ -188,5 +211,8 @@ class AppSession(context: Context) {
         const val KEY_LISTEN = "listenEngine"
         const val KEY_THINKING_PAUSE = "thinkingPauseMs"
         const val KEY_THINKING_PITCH = "thinkingPitchHz"
+        const val KEY_FEED_ANSWERER = "feedAnswerer"
+        const val KEY_FEED_DEPTH = "feedDepth"
+        const val KEY_PINNED = "pinnedPerspectives"
     }
 }

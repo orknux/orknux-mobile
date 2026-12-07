@@ -8,6 +8,8 @@ perspectives (Flow, Design, Explore, Workspace) will join it.
   <img src="docs/screens/3-chat.png" width="200" alt="A conversation">
   <img src="docs/screens/5-plan.png" width="200" alt="A plan to approve">
   <img src="docs/screens/4-voice.png" width="200" alt="Voice mode">
+  <img src="docs/screens/10-feeds.png" width="200" alt="Feeds">
+  <img src="docs/screens/11-article.png" width="200" alt="A feed entry with its summary">
   <img src="docs/screens/8-agent.png" width="200" alt="An agent's settings">
   <img src="docs/screens/9-tools.png" width="200" alt="An agent's tools">
 </p>
@@ -58,7 +60,7 @@ against a made-up server, on an emulator only.
 | `voice` | Turn detection, reading aloud and the voice panel |
 
 **Adding a perspective:** write its screens, describe it as a `Perspective` (see `chat/ChatPerspective.kt`) and
-list it in `Perspectives` in `shell/Shell.kt`. The bottom bar appears once there are two.
+list it in `Perspectives` in `shell/Shell.kt`. The menu at the top left of each perspective lists it, beside the workspaces, and its pin puts it in the bottom bar, where the first five are until somebody changes it.
 
 **The look comes from the web client.** `design/Theme.kt` copies `orknux-ui/src/styles/tokens.css` with the blue
 accent, and `OrkIcons.kt` is generated from its SVGs by `scripts/generate_icons.py`. Change them there first.
