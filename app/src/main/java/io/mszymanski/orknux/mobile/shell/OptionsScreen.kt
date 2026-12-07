@@ -1,5 +1,7 @@
 package io.mszymanski.orknux.mobile.shell
 
+import androidx.compose.runtime.collectAsState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -76,7 +78,19 @@ fun OptionsScreen(session: AppSession, onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             val shape = RoundedCornerShape(Ork.radius8)
-            SectionLabel("Speech to text")
+            val server = session.client.collectAsState().value?.base ?: session.lastServer
+            if (server != null) {
+                SectionLabel("Server")
+                // Selectable, so the address can be copied to sign in on another phone.
+                SelectionContainer {
+                    Text(
+                        server,
+                        Modifier.fillMaxWidth().clip(shape).background(Ork.surface).border(1.dp, Ork.border, shape).padding(14.dp),
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                }
+            }
+            SectionLabel("Speech to text", Modifier.padding(top = if (server != null) 10.dp else 0.dp))
             Column(Modifier.fillMaxWidth().clip(shape).background(Ork.surface).border(1.dp, Ork.border, shape).selectableGroup()) {
                 EngineRow("Server", "The workspace's transcription model, or this phone if it has none", listening == SpeechEngine.SERVER) {
                     listening = SpeechEngine.SERVER
