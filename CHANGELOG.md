@@ -5,6 +5,19 @@ What changed in each release, one line per change.
 Written for the person deciding whether to upgrade: the change and the one thing
 worth knowing about it. Not a list of commits, which git already keeps.
 
+## 0.1.3
+
+### ✨ Added
+- Feeds, as on the web's Explore: a workspace's sources and their entries, with search, read and bookmarked marks, pull to refresh, a reader showing the full article, a summary of one entry or of the whole list by the agent or model you choose, and adding, renaming and removing RSS sources. Needs an Orknux 1.5 server.
+- A menu at the top left that shows where you are and switches perspective and workspace; with many workspaces it offers a search.
+- Pin perspectives to a bottom bar from that menu; the first five are pinned until you change it.
+
+### 🔧 Changed
+- The workspace you choose is the one every perspective shows.
+
+### 🐛 Fixed
+- A server on your local network could not be reached on Android 17: the app now asks for the local-network permission (Android calls it Nearby devices) and says what to do if it is refused.
+
 ## 0.1.2
 
 ### ✨ Added

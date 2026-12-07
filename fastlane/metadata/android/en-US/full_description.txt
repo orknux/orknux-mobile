@@ -1,0 +1,24 @@
+Orknux is a workflow and agent platform you run yourself. This app is its phone client: it connects to your own Orknux server and to nothing else.
+
+You need an Orknux server to use it. The app asks for its address first, then signs you in the way that server does.
+
+Chat with your agents
+• Every agent in your workspaces, with answers that stream in and pick up again after a dropped connection.
+• See what an agent does while it works: its tool calls, its thinking, its plans and questions, which you answer from the phone.
+• Send pictures and files, or take a photo; open what the agent sends in your phone's own apps.
+• Commands as you type: the server's slash commands, /goal to set the agent a goal it works towards, and your workspace's skills.
+
+Talk instead of type
+• Voice mode, dictation and read-aloud, on your workspace's speech models or the phone's own.
+
+Keep up with your feeds
+• Your workspace's feeds, searched, bookmarked and read on the phone, with a summary of an entry or of the whole list by the agent you choose.
+
+Look after your agents
+• Every agent's settings, as on the web: its model, prompt, memory and every grant of tools, skills, catalogs and connections.
+
+Private by design
+• Your chats go to your server and nowhere else. No analytics, no ads, no account with us.
+• Recent chats are kept on the phone encrypted, and deleted when you sign out.
+
+Orknux Mobile is open source: https://github.com/orknux/orknux-mobile

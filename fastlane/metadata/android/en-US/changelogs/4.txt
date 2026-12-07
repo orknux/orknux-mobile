@@ -1,0 +1,3 @@
+• Feeds: read, search and bookmark your workspace's feeds, with summaries by your agents. Needs Orknux 1.5.
+• A menu at the top left to switch perspective and workspace, and a bottom bar of the ones you pin.
+• Android 17: asks for the local-network permission, so a server on your network can be reached.
