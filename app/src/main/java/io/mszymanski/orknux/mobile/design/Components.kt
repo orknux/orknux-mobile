@@ -131,6 +131,7 @@ fun OrkField(
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
     enabled: Boolean = true,
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     val text = MaterialTheme.typography.bodyLarge.copy(color = Ork.textPrimary)
     BasicTextField(
@@ -158,6 +159,7 @@ fun OrkField(
                     if (value.isEmpty()) Text(placeholder, style = text, color = Ork.textMuted, maxLines = 1)
                     inner()
                 }
+                trailing?.invoke()
             }
         },
     )

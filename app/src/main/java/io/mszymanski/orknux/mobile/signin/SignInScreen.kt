@@ -33,6 +33,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.foundation.layout.size
+import io.mszymanski.orknux.mobile.design.OrkIconButton
+import io.mszymanski.orknux.mobile.design.OrkIcons
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import io.mszymanski.orknux.mobile.core.AppSession
@@ -185,20 +189,14 @@ fun SignInScreen(session: AppSession, notice: String?) {
                             )
                         }
                         Field("Access token") {
-                            OrkField(token, { token = it }, "orkx_…", visualTransformation = PasswordVisualTransformation())
+                            SecretField(token, { token = it }, "orkx_…", "access token")
                         }
                     } else {
                         Field("Username") {
                             OrkField(username, { username = it }, "Username", keyboardOptions = KeyboardOptions(autoCorrectEnabled = false))
                         }
                         Field("Password") {
-                            OrkField(
-                                password,
-                                { password = it },
-                                "Password",
-                                visualTransformation = PasswordVisualTransformation(),
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                            )
+                            SecretField(password, { password = it }, "Password", "password")
                         }
                     }
                     if (ServerAddress.isExposed(server)) {
@@ -264,4 +262,27 @@ private fun Field(label: String, field: @Composable () -> Unit) {
 private fun Messages(notice: String?, error: String?) {
     notice?.takeIf { error == null }?.let { Banner(it, color = Ork.amber, background = Ork.amberSoft, border = Ork.amber) }
     error?.let { Banner(it) }
+}
+
+/** A password or token, hidden until the eye beside it shows it; it hides again when the screen is left. */
+@Composable
+private fun SecretField(value: String, onValueChange: (String) -> Unit, placeholder: String, what: String) {
+    var shown by remember { mutableStateOf(false) }
+    OrkField(
+        value,
+        onValueChange,
+        placeholder,
+        visualTransformation = if (shown) VisualTransformation.None else PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+        trailing = {
+            OrkIconButton(
+                if (shown) OrkIcons.EyeOff else OrkIcons.Eye,
+                if (shown) "Hide $what" else "Show $what",
+                { shown = !shown },
+                Modifier.size(32.dp),
+                tint = Ork.textMuted,
+                iconSize = 18.dp,
+            )
+        },
+    )
 }

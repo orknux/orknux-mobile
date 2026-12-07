@@ -332,7 +332,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/api/auth/method":
-            self.reply(json.dumps({"method": "NONE", "displayName": "no sign-in at all"}))
+            # SIGN_IN=INTERNAL asks for a username and password, and takes any.
+            self.reply(json.dumps({"method": os.environ.get("SIGN_IN", "NONE"), "displayName": "no sign-in at all"}))
         elif self.path == "/api/session":
             self.reply(json.dumps({"username": "alice", "displayName": "alice"}))
         elif self.path == "/api/attachments/9":
@@ -373,6 +374,10 @@ class Handler(BaseHTTPRequestHandler):
         self.reply("{}")
 
     def do_POST(self):
+        if self.path == "/api/session":
+            self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            self.reply(json.dumps({"username": "alice", "displayName": "alice"}))
+            return
         if self.path.startswith("/demo/"):
             self.elsewhere()
             return
