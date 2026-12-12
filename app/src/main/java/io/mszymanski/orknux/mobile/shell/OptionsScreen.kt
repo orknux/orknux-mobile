@@ -1,6 +1,17 @@
 package io.mszymanski.orknux.mobile.shell
 
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import io.mszymanski.orknux.mobile.OrknuxApp
+import io.mszymanski.orknux.mobile.notify.BellWorker
+import io.mszymanski.orknux.mobile.notify.Notifications
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -90,7 +101,9 @@ fun OptionsScreen(session: AppSession, onBack: () -> Unit) {
                     )
                 }
             }
-            SectionLabel("Speech to text", Modifier.padding(top = if (server != null) 10.dp else 0.dp))
+            SectionLabel("Notifications", Modifier.padding(top = if (server != null) 10.dp else 0.dp))
+            NotificationsRow(session, shape)
+            SectionLabel("Speech to text", Modifier.padding(top = 10.dp))
             Column(Modifier.fillMaxWidth().clip(shape).background(Ork.surface).border(1.dp, Ork.border, shape).selectableGroup()) {
                 EngineRow("Server", "The workspace's transcription model, or this phone if it has none", listening == SpeechEngine.SERVER) {
                     listening = SpeechEngine.SERVER
@@ -143,6 +156,79 @@ fun OptionsScreen(session: AppSession, onBack: () -> Unit) {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * On means the bell is asked in the background. Android may still refuse to show anything - nobody said yes, or it was
+ * turned off in Settings - and the row says so rather than looking on while nothing arrives.
+ */
+@Composable
+private fun NotificationsRow(session: AppSession, shape: RoundedCornerShape) {
+    val context = LocalContext.current
+    val app = context.applicationContext as OrknuxApp
+    var on by remember { mutableStateOf(session.notifications) }
+    var allowed by remember { mutableStateOf(BellWorker.allowed(context)) }
+    LifecycleResumeEffect(Unit) {
+        allowed = BellWorker.allowed(context)
+        onPauseOrDispose { }
+    }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed = BellWorker.allowed(context) }
+    val change: (Boolean) -> Unit = { wanted ->
+        on = wanted
+        session.notifications = wanted
+        app.bell()
+        if (wanted && !allowed) {
+            // Asked once already and refused: Android will not ask again, so Settings is the only way.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !session.askedToNotify) {
+                session.askedToNotify = true
+                ask.launch(Notifications.PERMISSION)
+            } else {
+                Notifications.openSettings(context)
+            }
+        }
+    }
+    Column(Modifier.fillMaxWidth().clip(shape).background(Ork.surface).border(1.dp, Ork.border, shape)) {
+        Row(
+            Modifier.fillMaxWidth().toggleable(on, role = Role.Switch, onValueChange = change).padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("What is new on the bell", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "Comments, assignments and tasks waiting for you, looked for every 15 minutes",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Ork.textMuted,
+                )
+            }
+            Switch(
+                on,
+                null,
+                colors = SwitchDefaults.colors(
+                    checkedTrackColor = Ork.accent,
+                    checkedThumbColor = Ork.onAccent,
+                    uncheckedTrackColor = Ork.surfaceHover,
+                    uncheckedThumbColor = Ork.textSecondary,
+                    uncheckedBorderColor = Ork.border,
+                ),
+            )
+        }
+        if (on && !allowed) {
+            HorizontalDivider(color = Ork.border)
+            Row(
+                Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "Android is not letting Orknux show notifications.",
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Ork.danger,
+                )
+                TextButton({ Notifications.openSettings(context) }) { Text("Open Settings", color = Ork.accent) }
             }
         }
     }

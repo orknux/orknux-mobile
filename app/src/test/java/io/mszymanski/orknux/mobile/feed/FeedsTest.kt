@@ -106,6 +106,42 @@ class FeedsTest {
     }
 
     @Test
+    fun addressesAreComparedAsTheWebComparesThem() {
+        assertEquals(Feeds.sameAddress("https://www.Blog.Example.com/Feed/"), Feeds.sameAddress("blog.example.com/Feed"))
+        assertFalse(Feeds.sameAddress("blog.example.com/Feed") == Feeds.sameAddress("blog.example.com/feed"))
+    }
+
+    @Test
+    fun aRecommendationSaysWhatLedToIt() {
+        assertEquals("Because you read A", Feeds.becauseSaid(listOf("A")))
+        assertEquals("Because you read A and B", Feeds.becauseSaid(listOf("A", "B")))
+        assertEquals("Because you read A, B and 2 more", Feeds.becauseSaid(listOf("A", "B", "C", "D")))
+        assertEquals("", Feeds.becauseSaid(emptyList()))
+    }
+
+    /** A server from before recommendations, or one that cannot reach the directory, suggests nothing rather than failing. */
+    @Test
+    fun recommendationsAreReadAndAFailureIsNone() = runTest {
+        MockWebServer().use { server ->
+            server.start()
+            server.enqueue(
+                MockResponse.Builder().body(
+                    """{"data":{"feedRecommendations":[{"title":"Ledger notes","url":"https://l.example/feed","description":null,"language":"en","category":"Finance","because":["Payments weekly"]}]}}""",
+                ).build(),
+            )
+            server.enqueue(
+                MockResponse.Builder().body("""{"errors":[{"message":"Field 'feedRecommendations' in type 'Query' is undefined"}]}""").build(),
+            )
+            val api = FeedApi(OrknuxClient(server.url("/").toString().trimEnd('/'), null, okhttp3.CookieJar.NO_COOKIES))
+            val found = api.recommendations("1", 50)
+            assertEquals(listOf("Payments weekly"), found.single().because)
+            val sent = OrknuxJson.parseToJsonElement(server.takeRequest().body!!.utf8()).jsonObject["variables"]!!.jsonObject
+            assertEquals(50, sent["n"]!!.jsonPrimitive.content.toInt())
+            assertTrue(api.recommendations("1", 50).isEmpty())
+        }
+    }
+
+    @Test
     fun noKeptSummaryIsNull() = runTest {
         MockWebServer().use { server ->
             server.start()

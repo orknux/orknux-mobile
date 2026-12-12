@@ -7,6 +7,7 @@ chats: this answers only what the app's screens ask, with invented data.
 """
 import json
 import os
+import re
 import sys
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -168,7 +169,18 @@ and, twice last month, the whole of the box's memory.</p>
 <blockquote>The export now finishes in six minutes, and the alert that woke support twice last month has not fired since.</blockquote>
 <p>The <a href="https://engineering.northwind.example/billing">billing runs page</a> shows each night's run and how it ended.</p>
 <pre><code>batch_size = 1000
-stream_to = "exports/billing/{date}.csv"</code></pre>"""
+stream_to = "exports/billing/{date}.csv"</code></pre>
+<h2>What we tried first</h2>
+<p>A bigger box came first, as it usually does. It bought a month, and the month after it the export was back where
+it started, only more expensive. Reading in parallel was next; it finished sooner on quiet nights and fell over on
+busy ones, when two readers asked the ledger for the same accounts at once.</p>
+<p>The change that held was the dull one: read in order, write as you go, and skip what has not moved. None of it is
+clever, which is why it took three people a week to agree on it.</p>
+<h2>What is left</h2>
+<p>The export still runs at two, when the ledger is quietest. Moving it earlier would mean reading while invoices are
+still being written, and the batch reader does not yet know how to wait for a page that is half done.</p>
+<p>The support team asked for one more thing: a line in the incident channel when the export finishes, so nobody
+has to open the runs page to find out. That is in this week's work.</p>"""
 
 
 def feed_sources():
@@ -181,6 +193,25 @@ def feed_sources():
         source.setdefault("workflowName", None)
         source.setdefault("siteUrl", None)
     return FEED_SOURCES
+
+
+# The directory's feeds beside the made-up sources, as feedRecommendations answers.
+FEED_RECOMMENDATIONS = [
+    {"title": "Ledger notes", "url": "https://ledger-notes.example/feed", "category": "Finance",
+     "because": ["Payments weekly", "Northwind engineering"]},
+    {"title": "The dispute desk", "url": "https://dispute-desk.example/rss", "category": "Payments",
+     "because": ["Chargeback rules"]},
+    {"title": "Queue and reply", "url": "https://queue-and-reply.example/feed.xml", "category": "Customer support",
+     "because": ["Support ops digest"]},
+    {"title": "Runbook weekly", "url": "https://runbook-weekly.example/feed", "category": "Engineering",
+     "because": ["Northwind engineering", "Support ops digest", "Payments weekly"]},
+    {"title": "Card scheme bulletin", "url": "https://card-schemes.example/rss", "category": "Payments",
+     "because": ["Payments weekly", "Chargeback rules"]},
+    {"title": "Help centre craft", "url": "https://help-centre-craft.example/feed", "category": "Customer support",
+     "because": ["Support ops digest"]},
+    {"title": "Small ops", "url": "https://small-ops.example/feed", "category": "Engineering",
+     "because": ["Northwind engineering"]},
+]
 
 
 def feed_answer(query, variables):
@@ -221,9 +252,14 @@ def feed_answer(query, variables):
             raise ValueError("That address leads to no feed: it is not an address.")
         return {"feedPreview": {"url": url if url.startswith("http") else "https://" + url, "title": "Field notes",
                                 "siteUrl": None, "titles": ["Notes from a week of answering refunds", "The macro we deleted"]}}
+    if "feedRecommendations" in query:
+        followed = {s.get("url") for s in FEED_SOURCES}
+        found = [dict(r, description=None, language="en") for r in FEED_RECOMMENDATIONS if r["url"] not in followed]
+        return {"feedRecommendations": found[: variables.get("n") or 10]}
     if "addFeedSource" in query:
         given = variables["input"]
-        source = {"id": str(len(FEED_SOURCES) + 10), "workspaceId": "1", "kind": "RSS", "name": given.get("name") or "Field notes",
+        known = next((r["title"] for r in FEED_RECOMMENDATIONS if r["url"] == given["url"]), None)
+        source = {"id": str(len(FEED_SOURCES) + 10), "workspaceId": "1", "kind": "RSS", "name": given.get("name") or known or "Field notes",
                   "url": given["url"], "lastFetchedAt": ago(0), "lastError": None, "updateEvery": "DEFAULT", "defaultUpdateMinutes": 30}
         FEED_SOURCES.append(source)
         return {"addFeedSource": next(s for s in feed_sources() if s is source)}
@@ -251,7 +287,202 @@ def feed_answer(query, variables):
     return None
 
 
+# The bell, newest first. GET /ring adds one, so the phone's background check has news to find.
+BELL = [
+    {"id": "2", "workspaceId": "1", "issueNumber": 14, "issueTitle": "Refund export misses partial refunds", "taskId": None,
+     "taskTitle": None, "kind": "ASSIGNED", "actor": "Ben Okafor", "says": None, "at": "2026-12-12T08:10:00Z", "unread": False},
+    {"id": "1", "workspaceId": "1", "issueNumber": 9, "issueTitle": "Chargeback emails go to the old queue", "taskId": None,
+     "taskTitle": None, "kind": "STATUS", "actor": "Maya Lind", "says": "CLOSED", "at": "2026-12-11T16:40:00Z", "unread": False},
+]
+RINGS = [
+    {"issueNumber": 14, "issueTitle": "Refund export misses partial refunds", "taskId": None, "taskTitle": None,
+     "kind": "COMMENT", "actor": "Ben Okafor", "says": "The partial ones are in a second table; I have a query for it."},
+    {"issueNumber": None, "issueTitle": None, "taskId": "31", "taskTitle": "Reconcile November payouts",
+     "kind": "TASK_WAITING", "actor": "Payouts agent", "says": "May I send the reconciliation to finance@northwind.example?"},
+]
+
+
+def ring():
+    made = dict(RINGS[len(BELL) % len(RINGS)], id=str(int(BELL[0]["id"]) + 1), workspaceId="1", at=ago(0), unread=True)
+    BELL.insert(0, made)
+    return made
+
+
+# Design's documents and sheets, invented, as ProseMirror JSON and workbooks.
+def _p(*runs):
+    return {"type": "paragraph", "content": [r if isinstance(r, dict) else {"type": "text", "text": r} for r in runs]}
+
+
+def _h(level, text):
+    return {"type": "heading", "attrs": {"level": level}, "content": [{"type": "text", "text": text}]}
+
+
+def _bold(text):
+    return {"type": "text", "marks": [{"type": "bold"}], "text": text}
+
+
+def _items(kind, *texts):
+    return {"type": kind, "content": [{"type": "listItem", "content": [_p(t)]} for t in texts]}
+
+
+def _row(cell, *texts):
+    return {"type": "tableRow", "content": [{"type": cell, "content": [_p(t)]} for t in texts]}
+
+
+CATALOGS = [{"id": "1", "name": "Policies", "documentCount": 2}, {"id": "2", "name": "Runbooks", "documentCount": 1}]
+DOCUMENTS = [
+    {"id": "11", "catalogId": "1", "catalogName": "Policies", "name": "Refund policy", "words": 214, "updatedBy": "Maya Lind",
+     "updatedAt": "2026-12-10T09:30:00Z",
+     "excerpt": "Customers can ask for a refund within 30 days of the charge. Partial refunds follow the same window.",
+     "doc": [
+         _h(1, "Refund policy"),
+         _p("Customers can ask for a refund within ", _bold("30 days"), " of the charge. Partial refunds follow the same window."),
+         _h(2, "Who decides"),
+         _items("bulletList", "Under 200 EUR: the agent on the ticket.", "200 to 2,000 EUR: a team lead.", "Over 2,000 EUR: finance."),
+         _h(2, "How long it takes"),
+         {"type": "table", "content": [_row("tableHeader", "Method", "Days"), _row("tableCell", "Card", "5 to 10"),
+                                        _row("tableCell", "Bank transfer", "2 to 3"), _row("tableCell", "Wallet", "1")]},
+         _p("A chargeback is handled differently: see ",
+            {"type": "documentLink", "attrs": {"document": 12, "name": "Chargeback handling"}}, "."),
+     ]},
+    {"id": "12", "catalogId": "1", "catalogName": "Policies", "name": "Chargeback handling", "words": 96, "updatedBy": "Ben Okafor",
+     "updatedAt": "2026-12-08T14:00:00Z", "excerpt": "A chargeback is opened by the bank, not the customer.",
+     "doc": [
+         _h(1, "Chargeback handling"),
+         _p("A chargeback is opened by the bank, not the customer. Do not refund a charge that has a chargeback open."),
+         _items("orderedList", "Find the charge in the payments console.", "Attach the order and the delivery proof.", "Answer within 7 days."),
+     ]},
+    {"id": "21", "catalogId": "2", "catalogName": "Runbooks", "name": "Nightly export fails", "words": 58, "updatedBy": "alice",
+     "updatedAt": "2026-12-11T07:15:00Z", "excerpt": "When the billing export has not arrived by 06:00.",
+     "doc": [
+         _h(1, "Nightly export fails"),
+         _p("When the billing export has not arrived by 06:00, run:"),
+         {"type": "codeBlock", "attrs": {"language": "bash"}, "content": [{"type": "text", "text": "billing-export --since yesterday --resume"}]},
+     ]},
+]
+
+
+def document_view(d, content=False):
+    out = {k: v for k, v in d.items() if k != "doc"}
+    out["workspaceId"] = "1"
+    out["revision"] = d.get("revision", 1)
+    if content:
+        out["content"] = json.dumps({"type": "doc", "content": d["doc"]})
+    return out
+
+
+def _value(typed):
+    if typed.startswith("="):
+        return {"t": "n", "v": 0, "f": "#N/A" if "SUM" not in typed else "{:,}".format(sum_of(typed))}
+    try:
+        n = float(typed)
+        return {"t": "n", "v": n, "f": "{:,.0f}".format(n) if n == int(n) else str(n)}
+    except ValueError:
+        return {"t": "s", "v": typed, "f": typed}
+
+
+def sum_of(typed):
+    cells = SHEET["tabs"][0]["cells"]
+    total = 0
+    for k, v in cells.items():
+        if k.startswith("C") and k != "C1" and not v.startswith("="):
+            try:
+                total += float(v)
+            except ValueError:
+                pass
+    return int(total)
+
+
+SHEET = {"tabs": [
+    {"name": "Refunds", "cells": {"A1": "Month", "B1": "Count", "C1": "Amount", "A2": "September", "B2": "41", "C2": "6120",
+                                  "A3": "October", "B3": "37", "C3": "5480", "A4": "November", "B4": "52", "C4": "8015",
+                                  "A5": "Total", "C5": "=SUM(C2:C4)"}, "widths": {"A": 130}},
+    {"name": "Notes", "cells": {"A1": "Figures from the payments console, refunds only."}},
+]}
+SHEET_REVISION = [3]
+
+
+SHEETS = [{"id": "31", "name": "Refunds by month", "book": SHEET, "revision": SHEET_REVISION, "updatedBy": "Maya Lind",
+           "updatedAt": "2026-12-11T10:00:00Z"}]
+
+
+def sheet_view(sheet=None, content=False):
+    sheet = sheet or SHEETS[0]
+    book = sheet["book"]
+    out = {"id": sheet["id"], "workspaceId": "1", "name": sheet["name"], "tabCount": len(book["tabs"]),
+           "cellCount": sum(len(t["cells"]) for t in book["tabs"]), "updatedBy": sheet["updatedBy"], "updatedAt": sheet["updatedAt"],
+           "revision": sheet["revision"][0]}
+    if content:
+        out["workbook"] = json.dumps(book)
+        out["values"] = json.dumps({"tabs": [{"name": t["name"], "values": {k: _value(v) for k, v in t["cells"].items()}}
+                                             for t in book["tabs"]]})
+    return out
+
+
+def _now():
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def design_answer(query, variables):
+    if "documentCatalogs" in query:
+        return {"documentCatalogs": CATALOGS}
+    if "searchDocuments" in query:
+        words = variables.get("t", "").lower()
+        found = [d for d in DOCUMENTS if words in json.dumps(d["doc"]).lower() or words in d["name"].lower()]
+        return {"searchDocuments": [{"document": document_view(d), "snippet": d["excerpt"]} for d in found]}
+    if "documents(" in query:
+        c = variables.get("c")
+        return {"documents": [document_view(d) for d in DOCUMENTS if c is None or d["catalogId"] == c]}
+    if "document(" in query:
+        d = next((d for d in DOCUMENTS if d["id"] == variables.get("id")), None)
+        return {"document": document_view(d, content=True) if d else None}
+    if "saveDocument" in query:
+        d = next((d for d in DOCUMENTS if d["id"] == variables.get("id")), None)
+        if d is None:
+            return "ERROR:This document is gone."
+        if variables.get("r") != d.get("revision", 1):
+            return "ERROR[DocumentChanged]:" + d["name"] + " has been saved since you opened it."
+        d["doc"] = json.loads(variables["b"]).get("content", [])
+        d["revision"] = d.get("revision", 1) + 1
+        d["updatedAt"] = _now()
+        d["updatedBy"] = "Maya Lind"
+        d["words"] = len(" ".join(re.findall(r'"text":\s*"([^"]*)"', variables["b"])).split())
+        return {"saveDocument": document_view(d, content=True)}
+    if "createDocument" in query:
+        catalog = next((c for c in CATALOGS if c["id"] == variables.get("c")), CATALOGS[0])
+        body = json.loads(variables["b"])["content"] if variables.get("b") else []
+        made = {"id": str(100 + len(DOCUMENTS)), "catalogId": catalog["id"], "catalogName": catalog["name"], "name": variables["n"],
+                "words": len(json.dumps(body).split()) if body else 0, "updatedBy": "Maya Lind", "updatedAt": _now(), "excerpt": "", "doc": body}
+        DOCUMENTS.insert(0, made)
+        catalog["documentCount"] += 1
+        return {"createDocument": document_view(made)}
+    if "createSheet" in query:
+        made = {"id": str(300 + len(SHEETS)), "name": variables["n"], "book": {"tabs": [{"name": "Sheet1", "cells": {}}]},
+                "revision": [0], "updatedBy": "Maya Lind", "updatedAt": _now()}
+        SHEETS.insert(0, made)
+        return {"createSheet": sheet_view(made)}
+    if "saveSheet" in query:
+        sheet = next((x for x in SHEETS if x["id"] == variables.get("id")), SHEETS[-1])
+        if variables.get("r") != sheet["revision"][0]:
+            return "ERROR:" + sheet["name"] + " has been saved since you opened it."
+        sheet["book"].clear()
+        sheet["book"].update(json.loads(variables["b"]))
+        sheet["revision"][0] += 1
+        return {"saveSheet": sheet_view(sheet, content=True)}
+    if "sheets(" in query:
+        return {"sheets": [sheet_view(x) for x in SHEETS]}
+    if "sheet(" in query:
+        sheet = next((x for x in SHEETS if x["id"] == variables.get("id")), None)
+        return {"sheet": sheet_view(sheet, content=True) if sheet else None}
+    return None
+
+
 def answer(query, variables):
+    designed = design_answer(query, variables)
+    if designed is not None:
+        return designed
+    if "myNotifications" in query:
+        return {"myNotifications": BELL[: variables.get("n") or 50]}
     fed = feed_answer(query, variables)
     if fed is not None:
         return fed
@@ -336,6 +567,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(json.dumps({"method": os.environ.get("SIGN_IN", "NONE"), "displayName": "no sign-in at all"}))
         elif self.path == "/api/session":
             self.reply(json.dumps({"username": "alice", "displayName": "alice"}))
+        elif self.path == "/ring":
+            self.reply(json.dumps(ring()))
         elif self.path == "/api/attachments/9":
             self.reply("A made-up incident report.", "text/plain")
         elif "/follow" in self.path:
@@ -395,7 +628,16 @@ class Handler(BaseHTTPRequestHandler):
             return
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or "{}")
         try:
-            self.reply(json.dumps({"data": answer(body["query"], body.get("variables", {}))}))
+            said = answer(body["query"], body.get("variables", {}))
+            # A refusal, as the server says one.
+            if isinstance(said, str) and said.startswith("ERROR:"):
+                self.reply(json.dumps({"errors": [{"message": said[len("ERROR:"):]}]}))
+            elif isinstance(said, str) and said.startswith("ERROR["):
+                # A refusal the server names, as a GraphQL error's extensions.code.
+                code, message = said[len("ERROR["):].split("]:", 1)
+                self.reply(json.dumps({"errors": [{"message": message, "extensions": {"code": code}}]}))
+            else:
+                self.reply(json.dumps({"data": said}))
         except ValueError as refused:
             print(refused, file=sys.stderr)
             self.reply(json.dumps({"errors": [{"message": str(refused)}]}))

@@ -1,5 +1,7 @@
 package io.mszymanski.orknux.mobile.design
 
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.TextRange
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -134,9 +136,15 @@ fun OrkField(
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val text = MaterialTheme.typography.bodyLarge.copy(color = Ork.textPrimary)
+    // The cursor starts after what is already there, to add to it; text set from outside puts it at the end again.
+    var field by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
+    if (field.text != value) field = TextFieldValue(value, TextRange(value.length))
     BasicTextField(
-        value,
-        onValueChange,
+        field,
+        { changed ->
+            field = changed
+            if (changed.text != value) onValueChange(changed.text)
+        },
         modifier.fillMaxWidth(),
         enabled = enabled,
         singleLine = singleLine,

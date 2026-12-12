@@ -1,5 +1,6 @@
 package io.mszymanski.orknux.mobile.feed
 
+import java.io.IOException
 import io.mszymanski.orknux.mobile.core.ApiException
 import io.mszymanski.orknux.mobile.core.OrknuxClient
 import kotlinx.serialization.Serializable
@@ -85,6 +86,17 @@ data class FeedArticle(val html: String = "", val text: String = "", val fromFee
 @Serializable
 data class FeedPreview(val url: String = "", val title: String? = null, val siteUrl: String? = null, val titles: List<String> = emptyList())
 
+/** A directory feed sharing a topic or country with the workspace's own; [because] names the sources that led to it. */
+@Serializable
+data class FeedRecommendation(
+    val title: String = "",
+    val url: String = "",
+    val description: String? = null,
+    val language: String? = null,
+    val category: String = "",
+    val because: List<String> = emptyList(),
+)
+
 /** Who writes a summary: one of the workspace's agents that has a model, or one of its chat models. */
 data class Answerer(val key: String, val name: String, val agent: Boolean)
 
@@ -167,6 +179,21 @@ class FeedApi(private val client: OrknuxClient) {
         "query (\$w: ID!, \$u: String!) { feedPreview(workspaceId: \$w, url: \$u) { url title siteUrl titles } }",
         buildJsonObject { put("w", workspaceId); put("u", url.trim()) },
     )
+
+    /**
+     * Feeds to follow next, most-led-to first. Empty where there is nothing to go on, the directory cannot be had,
+     * or the server predates them: a suggestion is never worth an error.
+     */
+    suspend fun recommendations(workspaceId: String, limit: Int): List<FeedRecommendation> = try {
+        client.graphql(
+            ListSerializer(FeedRecommendation.serializer()),
+            "feedRecommendations",
+            "query (\$w: ID!, \$n: Int) { feedRecommendations(workspaceId: \$w, limit: \$n) { title url description language category because } }",
+            buildJsonObject { put("w", workspaceId); put("n", limit) },
+        )
+    } catch (failure: IOException) {
+        emptyList()
+    }
 
     /** An RSS source, by a feed's address or a site's that names one; named after the feed unless [name] says otherwise. */
     suspend fun addRss(workspaceId: String, url: String, name: String): FeedSource = client.graphql(
@@ -253,6 +280,22 @@ object Feeds {
     fun unknownToServer(message: String?): Boolean =
         message != null && message.contains("feed", ignoreCase = true) &&
             (message.contains("undefined", ignoreCase = true) || message.contains("FieldUndefined") || message.contains("unknown type", ignoreCase = true))
+
+    /** An address as the web compares them: no scheme, no `www.`, no trailing slash, the host in lower case. */
+    fun sameAddress(url: String): String {
+        val trimmed = url.trim().replace(Regex("^https?://", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("^www\\.", RegexOption.IGNORE_CASE), "").trimEnd('/')
+        val slash = trimmed.indexOf('/')
+        return if (slash < 0) trimmed.lowercase() else trimmed.substring(0, slash).lowercase() + trimmed.substring(slash)
+    }
+
+    /** "Because you read A and B", or "A, B and 2 more": the web's words. */
+    fun becauseSaid(because: List<String>): String = when (because.size) {
+        0 -> ""
+        1 -> "Because you read ${because[0]}"
+        2 -> "Because you read ${because[0]} and ${because[1]}"
+        else -> "Because you read ${because[0]}, ${because[1]} and ${because.size - 2} more"
+    }
 
     /** The age a row shows: "31min", "1h", "3d" - the web's short form. */
     fun shortAge(iso: String, now: Instant = Instant.now()): String {

@@ -26,5 +26,7 @@ class Perspective(
     val route: String,
     val label: String,
     val icon: ImageVector,
+    /** The name under its bottom-bar icon, where five share the width: short enough not to wrap. */
+    val barLabel: String = label,
     val graph: NavGraphBuilder.(PerspectiveContext) -> Unit,
 )

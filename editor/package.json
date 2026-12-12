@@ -1,0 +1,18 @@
+{
+  "name": "orknux-mobile-editor",
+  "private": true,
+  "description": "The document editor the app runs in a WebView: the web's TipTap editor, with the same document schema, and a toolbar for a phone.",
+  "scripts": {
+    "build": "esbuild src/editor.js --bundle --minify --format=iife --target=chrome111 --loader:.svg=text --legal-comments=none --outfile=../app/src/main/assets/editor/editor.js"
+  },
+  "dependencies": {
+    "@tiptap/core": "3.31.4",
+    "@tiptap/extension-table": "3.31.4",
+    "@tiptap/extension-text-style": "3.31.4",
+    "@tiptap/pm": "3.31.4",
+    "@tiptap/starter-kit": "3.31.4"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
+  }
+}

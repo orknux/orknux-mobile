@@ -33,7 +33,11 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /** A refusal from the server, or the reason it could not be asked. */
-class ApiException(message: String, val status: Int = 0) : IOException(message)
+/**
+ * A refusal. [code] is what the server called it, where it said (its exception's class name less `Exception`, as
+ * `DocumentChanged`), for code that has to tell one refusal from another.
+ */
+class ApiException(message: String, val status: Int = 0, val code: String? = null) : IOException(message)
 
 val OrknuxJson = Json {
     ignoreUnknownKeys = true
@@ -103,7 +107,11 @@ class OrknuxClient(
         val root = runCatching { OrknuxJson.parseToJsonElement(text).jsonObject }
             .getOrElse { throw ApiException("The server did not answer as Orknux does.") }
         root["errors"]?.jsonArray?.firstOrNull()?.let { first ->
-            throw ApiException(first.jsonObject["message"]?.jsonPrimitive?.contentOrNull ?: "The server refused that.")
+            val error = first.jsonObject
+            throw ApiException(
+                error["message"]?.jsonPrimitive?.contentOrNull ?: "The server refused that.",
+                code = (error["extensions"] as? JsonObject)?.get("code")?.jsonPrimitive?.contentOrNull,
+            )
         }
         return root["data"]?.jsonObject ?: throw ApiException("The server answered with nothing.")
     }

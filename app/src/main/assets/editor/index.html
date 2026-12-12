@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, interactive-widget=resizes-content">
+<title>Document</title>
+<!-- The page the app's document editor runs in; editor.js is built from editor/ (see editor/README.md). -->
+<style>
+  @font-face { font-family: Geist; src: url('/res/font/geist.ttf'); font-weight: 100 900; }
+  @font-face { font-family: JetBrains Mono; src: url('/res/font/jetbrains_mono.ttf'); font-weight: 100 900; }
+  :root {
+    --ink: #1f1f23; --muted: #6b6b74; --rule: #e4e4e7; --accent: #4f7fc4;
+    --bar: #18181b; --bar-line: #27272a; --bar-text: #a1a1aa; --bar-on: #fafafa; --bar-lit: rgba(79, 127, 196, 0.28);
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; background: #ffffff; color: var(--ink); }
+  body { font: 16px/1.6 Geist, system-ui, sans-serif; }
+  #paper { padding: 18px 18px 120px; min-height: 100vh; }
+  #paper.empty .ProseMirror > p:first-child::before { content: 'Start writing…'; color: #a1a1aa; float: left; height: 0; pointer-events: none; }
+  .ProseMirror { outline: none; word-wrap: break-word; white-space: pre-wrap; caret-color: var(--accent); }
+  .ProseMirror > * + * { margin-top: 0.6em; }
+  .ProseMirror p { margin: 0; }
+  .ProseMirror h1, .ProseMirror h2, .ProseMirror h3, .ProseMirror h4, .ProseMirror h5, .ProseMirror h6 { line-height: 1.25; margin: 1.1em 0 0.3em; font-weight: 650; }
+  .ProseMirror > :first-child { margin-top: 0; }
+  .ProseMirror h1 { font-size: 1.75em; } .ProseMirror h2 { font-size: 1.4em; } .ProseMirror h3 { font-size: 1.2em; }
+  .ProseMirror h4, .ProseMirror h5, .ProseMirror h6 { font-size: 1.05em; }
+  .ProseMirror ul, .ProseMirror ol { padding-left: 1.4em; margin: 0.4em 0; }
+  .ProseMirror li > p { margin: 0.1em 0; }
+  .ProseMirror blockquote { border-left: 3px solid var(--rule); margin: 0.6em 0; padding-left: 0.9em; color: var(--muted); }
+  .ProseMirror a { color: var(--accent); }
+  .ProseMirror code { font-family: 'JetBrains Mono', monospace; font-size: 0.88em; background: #f4f4f5; border-radius: 4px; padding: 0.1em 0.3em; }
+  .ProseMirror pre { font-family: 'JetBrains Mono', monospace; font-size: 0.85em; background: #f4f4f5; border-radius: 6px; padding: 10px 12px; overflow-x: auto; white-space: pre; }
+  .ProseMirror pre code { background: none; padding: 0; font-size: 1em; }
+  .ProseMirror hr { border: none; border-top: 1px solid var(--rule); margin: 1em 0; }
+  .ProseMirror hr.ProseMirror-selectednode, .ProseMirror .page-break.ProseMirror-selectednode { outline: 2px solid var(--bar-lit); }
+  .page-break { border-top: 1px dashed #a1a1aa; margin: 1.2em 0; position: relative; height: 0; }
+  .page-break::after { content: 'Page break'; position: absolute; right: 0; top: -0.75em; font-size: 11px; color: #a1a1aa; background: #fff; padding-left: 6px; }
+  .picture { margin: 0.8em 0; text-align: center; }
+  .picture img { max-width: 100%; height: auto; border-radius: 4px; }
+  .picture figcaption { font-size: 0.85em; color: var(--muted); margin-top: 4px; }
+  .doc-link { color: var(--accent); text-decoration: underline dotted; }
+  .doc-link.gone { color: var(--muted); text-decoration: line-through; }
+  .ProseMirror-selectednode.doc-link { background: var(--bar-lit); border-radius: 3px; }
+  mark.note { background: #fff3b0; color: inherit; border-bottom: 2px solid #f0c400; }
+  .ProseMirror table { border-collapse: collapse; width: 100%; margin: 0.8em 0; table-layout: fixed; }
+  .ProseMirror td, .ProseMirror th { border: 1px solid #d4d4d8; padding: 6px 8px; vertical-align: top; }
+  .ProseMirror th { background: #f4f4f5; font-weight: 600; text-align: left; }
+  .ProseMirror .selectedCell { background: rgba(79, 127, 196, 0.12); }
+  .tableWrapper { overflow-x: auto; }
+
+  #dock { position: fixed; left: 0; right: 0; bottom: 0; }
+  #bar { display: flex; align-items: center; gap: 2px; overflow-x: auto; scrollbar-width: none; background: var(--bar); border-top: 1px solid var(--bar-line); padding: 4px 6px; }
+  #bar::-webkit-scrollbar { display: none; }
+  #bar button { flex: none; width: 42px; height: 42px; border: none; border-radius: 8px; background: none; color: var(--bar-text); display: flex; align-items: center; justify-content: center; padding: 0; }
+  #bar button.wide { width: auto; padding: 0 8px 0 12px; gap: 4px; font: 500 14px Geist, sans-serif; color: var(--bar-on); }
+  #bar button.wide .icon { width: 14px; height: 14px; }
+  #bar button.on { background: var(--bar-lit); color: var(--bar-on); }
+  #bar button:disabled { opacity: 0.35; }
+  .icon { width: 20px; height: 20px; display: block; }
+  .sep { flex: none; width: 1px; height: 24px; background: var(--bar-line); margin: 0 4px; }
+  #panel { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; background: var(--bar); border-top: 1px solid var(--bar-line); padding: 10px 12px; }
+  #panel[hidden] { display: none; }
+  #panel input { flex: 1 1 100%; height: 42px; border-radius: 6px; border: 1px solid var(--bar-line); background: #09090b; color: var(--bar-on); padding: 0 12px; font: 15px Geist, sans-serif; outline: none; }
+  #panel input:focus { border-color: var(--accent); }
+  .chip { height: 36px; border-radius: 6px; border: 1px solid var(--bar-line); background: #27272a; color: var(--bar-on); padding: 0 12px; font: 500 14px Geist, sans-serif; }
+  .chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .chip.swatch { width: 36px; padding: 0; border: 2px solid #3f3f46; }
+  .chip.swatch.on { border-color: #fafafa; }
+  #follow { display: flex; align-items: center; gap: 8px; margin: 0 auto 8px; width: max-content; max-width: calc(100% - 24px); height: 40px; padding: 0 14px; border: none; border-radius: 20px; background: var(--accent); color: #fff; font: 500 14px Geist, sans-serif; box-shadow: 0 4px 14px rgba(0,0,0,0.25); }
+  #follow[hidden] { display: none; }
+  #follow span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #follow .icon { width: 16px; height: 16px; }
+</style>
+</head>
+<body>
+  <div id="paper"></div>
+  <div id="dock">
+    <button id="follow" type="button" hidden></button>
+    <div id="panel" hidden></div>
+    <div id="bar" role="toolbar" aria-label="Formatting"></div>
+  </div>
+  <script src="editor.js"></script>
+</body>
+</html>

@@ -1,0 +1,111 @@
+package io.mszymanski.orknux.mobile.notify
+
+import io.mszymanski.orknux.mobile.core.OrknuxClient
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+/** One thing that happened, as the web's bell shows it: about an issue or about a task, never both. */
+@Serializable
+data class BellItem(
+    val id: String = "",
+    val workspaceId: String = "",
+    val issueNumber: Int? = null,
+    val issueTitle: String? = null,
+    val taskId: String? = null,
+    val taskTitle: String? = null,
+    val kind: String = "",
+    val actor: String = "",
+    val says: String? = null,
+    val at: String = "",
+    val unread: Boolean = false,
+) {
+    val number: Long get() = id.toLongOrNull() ?: 0
+    val aboutTask: Boolean get() = taskId != null
+}
+
+class BellApi(private val client: OrknuxClient) {
+    /** What concerns whoever is signed in, newest first, across every workspace they can see. Reading it marks nothing read. */
+    suspend fun recent(limit: Int): List<BellItem> = client.graphql(
+        ListSerializer(BellItem.serializer()),
+        "myNotifications",
+        "query (\$n: Int) { myNotifications(limit: \$n) { id workspaceId issueNumber issueTitle taskId taskTitle kind actor says at unread } }",
+        buildJsonObject { put("n", limit) },
+    )
+}
+
+/**
+ * The server has no way to reach a phone, so the phone asks, as the web's bell does on a timer. What it asks is the
+ * same list the bell draws; what it shows is the unread items it has not shown before.
+ */
+object Bell {
+    /** The web's words for each kind, so the phone and the bell say the same thing. */
+    private val SAYS = mapOf(
+        "OPENED" to "New issue",
+        "ASSIGNED" to "Assigned to you",
+        "STATUS" to "Changed state",
+        "COMMENT" to "New comment",
+        "MENTIONED" to "Mentioned you",
+        "OBSERVING" to "You are now an observer",
+        "LINKED" to "Linked",
+        "TASK_WAITING" to "A task needs you",
+        "TASK_FINISHED" to "A task finished",
+    )
+
+    /** How much of what was said a notification carries, as the bell cuts it. */
+    private const val SAID = 90
+
+    /**
+     * The unread items newer than [shownTo], oldest first so they arrive in the order they happened. Null [shownTo]
+     * is a phone that has never asked: everything so far is history, and only what comes after it is news.
+     */
+    fun fresh(items: List<BellItem>, shownTo: Long?): List<BellItem> {
+        if (shownTo == null) return emptyList()
+        return items.filter { it.unread && it.number > shownTo }.sortedBy { it.number }
+    }
+
+    /** Where the next ask starts: past everything seen, read or not. */
+    fun shownTo(items: List<BellItem>, before: Long?): Long = maxOf(before ?: 0, items.maxOfOrNull { it.number } ?: 0)
+
+    /** What happened and to what: "New comment · #12 Login fails". */
+    fun title(item: BellItem): String {
+        val what = SAYS[item.kind] ?: item.kind.lowercase().replace('_', ' ').replaceFirstChar(Char::uppercase)
+        val subject = if (item.aboutTask) item.taskTitle.orEmpty() else "#${item.issueNumber} ${item.issueTitle.orEmpty()}".trim()
+        return if (subject.isBlank()) what else "$what · $subject"
+    }
+
+    /** Who did it, and the words where the kind has any. */
+    fun text(item: BellItem): String {
+        val said = item.says?.take(SAID)
+        return when {
+            said != null && item.kind in setOf("COMMENT", "MENTIONED", "TASK_WAITING") -> "${item.actor}: $said"
+            // The status's key, IN_PROGRESS, as somebody would say it.
+            item.kind == "STATUS" && said != null -> "${item.actor} moved it to ${said.lowercase().replace('_', ' ')}"
+            item.kind == "LINKED" -> "${item.actor}: this ${relation(item.says) ?: "was linked"}"
+            item.kind == "TASK_FINISHED" && said != null -> said
+            else -> item.actor
+        }
+    }
+
+    /** "BLOCKS #4" as a sentence, the way the bell reads it. */
+    private fun relation(says: String?): String? {
+        val (key, issue) = says?.trim()?.split(' ', limit = 2)?.takeIf { it.size == 2 } ?: return null
+        val verb = when (key) {
+            "RELATES_TO" -> "relates to"
+            "BLOCKS" -> "blocks"
+            "BLOCKED_BY" -> "is blocked by"
+            "DUPLICATES" -> "duplicates"
+            "DUPLICATED_BY" -> "is duplicated by"
+            else -> return null
+        }
+        return "$verb $issue"
+    }
+
+    /** The page the web draws it on: the app has no issues or tasks of its own. */
+    fun address(base: String, item: BellItem): String {
+        val root = base.trimEnd('/')
+        return if (item.aboutTask) "$root/workspace/${item.workspaceId}/tasks/${item.taskId}"
+        else "$root/workspace/${item.workspaceId}/issues/${item.issueNumber}"
+    }
+}

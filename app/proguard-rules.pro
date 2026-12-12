@@ -5,3 +5,8 @@
 # with each release; line numbers are kept so the mapping can place them.
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
+
+# The document editor's page calls these by name (docs/DocumentEditor.kt).
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}

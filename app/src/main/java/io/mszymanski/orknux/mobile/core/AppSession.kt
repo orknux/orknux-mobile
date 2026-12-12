@@ -95,6 +95,25 @@ class AppSession(context: Context) {
         get() = store.get(KEY_FEED_DEPTH)
         set(value) = store.put(KEY_FEED_DEPTH, value)
 
+    /** Whether the bell is asked in the background and what is new shown as notifications. On until turned off. */
+    var notifications: Boolean
+        get() = store.get(KEY_NOTIFICATIONS) != "off"
+        set(value) {
+            store.put(KEY_NOTIFICATIONS, if (value) null else "off")
+            // Off means not told, so on again starts from then rather than with everything missed meanwhile.
+            if (!value) bellShownTo = null
+        }
+
+    /** Whether the phone has asked for permission to notify, so it asks once and Options asks after that. */
+    var askedToNotify: Boolean
+        get() = store.get(KEY_ASKED_TO_NOTIFY) != null
+        set(value) = store.put(KEY_ASKED_TO_NOTIFY, if (value) "yes" else null)
+
+    /** The newest bell item already seen, null until the first ask; about who is signed in, so it goes with them. */
+    var bellShownTo: Long?
+        get() = store.get(KEY_BELL)?.toLongOrNull()
+        set(value) = store.put(KEY_BELL, value?.toString())
+
     /**
      * The perspectives pinned to the bottom bar, by route, in no order: the bar keeps the menu's. Null until somebody
      * pins or unpins one, which the shell reads as its default. About this phone.
@@ -193,6 +212,7 @@ class AppSession(context: Context) {
         store.put(KEY_SIGNED_IN, null)
         store.put(KEY_TOKEN, null)
         store.put(KEY_COOKIES, null)
+        store.put(KEY_BELL, null)
         _client.value = null
     }
 
@@ -214,5 +234,8 @@ class AppSession(context: Context) {
         const val KEY_FEED_ANSWERER = "feedAnswerer"
         const val KEY_FEED_DEPTH = "feedDepth"
         const val KEY_PINNED = "pinnedPerspectives"
+        const val KEY_NOTIFICATIONS = "notifications"
+        const val KEY_ASKED_TO_NOTIFY = "askedToNotify"
+        const val KEY_BELL = "bellShownTo"
     }
 }

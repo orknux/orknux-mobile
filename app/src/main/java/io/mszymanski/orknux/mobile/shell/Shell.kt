@@ -15,12 +15,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -39,6 +43,9 @@ import io.mszymanski.orknux.mobile.agent.AgentsPerspective
 import io.mszymanski.orknux.mobile.chat.ChatPerspective
 import io.mszymanski.orknux.mobile.core.AppSession
 import io.mszymanski.orknux.mobile.core.LocalNetwork
+import io.mszymanski.orknux.mobile.docs.DocumentsPerspective
+import io.mszymanski.orknux.mobile.sheet.SheetsPerspective
+import io.mszymanski.orknux.mobile.notify.Notifications
 import io.mszymanski.orknux.mobile.core.OrknuxClient
 import io.mszymanski.orknux.mobile.design.Ork
 import io.mszymanski.orknux.mobile.feed.FeedsPerspective
@@ -50,7 +57,7 @@ import io.mszymanski.orknux.mobile.signin.SignInScreen
 private const val PINNED_BY_DEFAULT = 5
 
 /** Every perspective this app has, in the order the top-left menu lists them. The next one goes here. */
-val Perspectives: List<Perspective> = listOf(ChatPerspective, FeedsPerspective, AgentsPerspective)
+val Perspectives: List<Perspective> = listOf(ChatPerspective, FeedsPerspective, AgentsPerspective, DocumentsPerspective, SheetsPerspective)
 
 @Composable
 fun OrknuxRoot(session: AppSession) {
@@ -78,8 +85,19 @@ private fun Shell(session: AppSession, client: OrknuxClient) {
     // read again when the question closes, as they do on every return.
     val context = LocalContext.current
     var localRefused by remember { mutableStateOf(false) }
-    val askLocal = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { localRefused = !it }
-    LaunchedEffect(client.base) { if (LocalNetwork.mustAsk(context, client.base)) askLocal.launch(LocalNetwork.PERMISSION) }
+    // Then, once, whether it may notify: two questions at once and Android shows only the first.
+    val askNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    val thenNotify = {
+        if (Notifications.mustAsk(context, session)) {
+            session.askedToNotify = true
+            askNotify.launch(Notifications.PERMISSION)
+        }
+    }
+    val askLocal = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        localRefused = !it
+        thenNotify()
+    }
+    LaunchedEffect(client.base) { if (LocalNetwork.mustAsk(context, client.base)) askLocal.launch(LocalNetwork.PERMISSION) else thenNotify() }
     // Given in Settings after all: the banner goes when the app is back.
     LifecycleResumeEffect(Unit) {
         if (LocalNetwork.granted(context)) localRefused = false
@@ -114,14 +132,19 @@ private fun Shell(session: AppSession, client: OrknuxClient) {
             val home = destination != null && destination.parent?.startDestinationRoute == destination.route &&
                 Perspectives.any { it.route == destination.parent?.route }
             val bar = Perspectives.filter { it.route in pinned }
+            val barShown = home && bar.isNotEmpty()
             CompositionLocalProvider(LocalPins provides Pins(pinned) { route, on -> session.pin(if (on) pinned + route else pinned - route) }) {
-            NavHost(navController, startDestination = Perspectives.first().route, Modifier.weight(1f)) {
+            // Above the bottom bar, the bar stands between a screen and Android's navigation bar: nothing there pads for it.
+            NavHost(
+                navController, startDestination = Perspectives.first().route,
+                Modifier.weight(1f).then(if (barShown) Modifier.consumeWindowInsets(WindowInsets.navigationBars) else Modifier),
+            ) {
                 val context = PerspectiveContext(session, client, { userName }, navController, switchTo)
                 Perspectives.forEach { perspective -> perspective.graph(this, context) }
                 composable(OPTIONS_ROUTE) { OptionsScreen(session, onBack = { navController.popBackStack() }) }
             }
             }
-            if (home && bar.isNotEmpty()) {
+            if (barShown) {
                 HorizontalDivider(color = Ork.border)
                 NavigationBar(containerColor = Ork.surface, modifier = Modifier.navigationBarsPadding()) {
                     bar.forEach { perspective ->
@@ -129,7 +152,7 @@ private fun Shell(session: AppSession, client: OrknuxClient) {
                             selected = destination?.hierarchy?.any { it.route == perspective.route } == true,
                             onClick = { switchTo(perspective) },
                             icon = { Icon(perspective.icon, null, Modifier.size(20.dp)) },
-                            label = { Text(perspective.label) },
+                            label = { Text(perspective.barLabel, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
                             colors = NavigationBarItemDefaults.colors(
                                 selectedIconColor = Ork.textPrimary,
                                 selectedTextColor = Ork.textPrimary,

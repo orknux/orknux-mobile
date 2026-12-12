@@ -6,3 +6,6 @@ local.properties
 *.iml
 captures/
 .DS_Store
+
+# The document editor's packages; its built script is committed.
+editor/node_modules/

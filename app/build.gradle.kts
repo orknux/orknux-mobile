@@ -54,6 +54,7 @@ dependencies {
     implementation(libs.lifecycle.runtime)
     implementation(libs.navigation.compose)
     implementation(libs.core.ktx)
+    implementation(libs.work.runtime)
     implementation(libs.okhttp)
     implementation(libs.serialization.json)
     implementation(libs.markdown.m3)

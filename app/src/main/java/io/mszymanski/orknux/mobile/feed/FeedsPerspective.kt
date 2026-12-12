@@ -1,5 +1,15 @@
 package io.mszymanski.orknux.mobile.feed
 
+import androidx.compose.foundation.layout.navigationBarsPadding
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -55,6 +65,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -216,12 +227,17 @@ private fun FeedListScreen(model: FeedsViewModel, base: String, onOpen: (String)
                 state.sources?.isEmpty() == true -> Centred("This workspace follows no feeds yet. Add one with the feed button above.")
                 items.isEmpty() && state.query.isNotBlank() -> Centred("Nothing listed holds those words.")
                 items.isEmpty() -> Centred("Nothing here yet. Pull down to read the feeds now.")
-                else -> LazyColumn(Modifier.fillMaxSize(), state = list) {
-                    items(items, key = { it.id }) { item ->
-                        FeedRow(item, onOpen = { onOpen(item.id) }, onBookmark = { model.toggleBookmark(item) })
-                        HorizontalDivider(color = Ork.border)
+                else -> {
+                    LazyColumn(Modifier.fillMaxSize(), state = list) {
+                        items(items, key = { it.id }) { item ->
+                            FeedRow(item, onOpen = { onOpen(item.id) }, onBookmark = { model.toggleBookmark(item) })
+                            HorizontalDivider(color = Ork.border)
+                        }
+                        if (state.loadingMore) item(key = "more") { Centred("Loading…", Modifier.padding(16.dp)) }
                     }
-                    if (state.loadingMore) item(key = "more") { Centred("Loading…", Modifier.padding(16.dp)) }
+                    val scope = rememberCoroutineScope()
+                    val down by remember { derivedStateOf { list.firstVisibleItemIndex >= TO_TOP_ROWS } }
+                    ToTop(down) { scope.launch { list.animateScrollToItem(0) } }
                 }
             }
         }
@@ -259,49 +275,78 @@ private fun DigestSheet(state: FeedsState, model: FeedsViewModel, base: String) 
     }
 }
 
-/** Summarize, who writes it and how long: the one row an entry's summary and the list's digest are both asked with. */
+/**
+ * Summarize, who writes it and how long: the one row an entry's summary and the list's digest are both asked with. With
+ * [folding], Summarize stands alone and a chevron beside it opens the two pickers under it; what is picked is kept
+ * either way, so every summary is written as last chosen.
+ */
 @Composable
-internal fun SummarizeControls(state: FeedsState, writing: Boolean, shown: Boolean, onSummarize: () -> Unit, model: FeedsViewModel) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+internal fun SummarizeControls(state: FeedsState, writing: Boolean, shown: Boolean, onSummarize: () -> Unit, model: FeedsViewModel, folding: Boolean = false) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    val pickers = @Composable {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             val answerer = state.answerers.firstOrNull { it.key == state.answeredBy }
-            Choice(answerer?.name ?: "No model", Modifier.weight(1f), state.answerers.map { it.key to (if (it.agent) "${it.name} · agent" else it.name) }, model::chooseAnswerer)
+            Choice(answerer?.name ?: "No model", Modifier.weight(1f), state.answerers.map { it.key to (if (it.agent) "${it.name} · agent" else it.name) }, fill = true, onChoose = model::chooseAnswerer)
             Choice(state.depth.label, Modifier, FeedSummaryDepth.entries.map { it.name to it.label }) { model.chooseDepth(FeedSummaryDepth.valueOf(it)) }
         }
-        // Drawn as the pickers above it are, so the three line up: same border, corners and padding.
-        val enabled = !writing && state.answeredBy != null
-        Box(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(Ork.radius6)).background(Ork.surfaceRaised)
-                .border(1.dp, Ork.border, RoundedCornerShape(Ork.radius6))
-                .clickable(enabled = enabled, role = Role.Button, onClick = onSummarize).padding(horizontal = 10.dp, vertical = 8.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                when {
-                    writing -> "Summarizing…"
-                    shown -> "Summarize again"
-                    else -> "Summarize"
-                },
-                style = MaterialTheme.typography.labelLarge,
-                color = if (enabled) Ork.textPrimary else Ork.textMuted,
-            )
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (!folding) pickers()
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            // Drawn as the pickers are, so they all line up: same border, corners and padding.
+            val enabled = !writing && state.answeredBy != null
+            Box(
+                Modifier.weight(1f).clip(RoundedCornerShape(Ork.radius6)).background(Ork.surfaceRaised)
+                    .border(1.dp, Ork.border, RoundedCornerShape(Ork.radius6))
+                    .clickable(enabled = enabled, role = Role.Button, onClick = onSummarize).padding(horizontal = 10.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    when {
+                        writing -> "Summarizing…"
+                        shown -> "Summarize again"
+                        else -> "Summarize"
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (enabled) Ork.textPrimary else Ork.textMuted,
+                )
+            }
+            if (folding) {
+                Box(
+                    Modifier.clip(RoundedCornerShape(Ork.radius6)).background(Ork.surfaceRaised)
+                        .border(1.dp, Ork.border, RoundedCornerShape(Ork.radius6))
+                        .clickable(role = Role.Button, onClickLabel = if (open) "Hide the model and length" else "Choose the model and length") { open = !open }
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        OrkIcons.ChevronDown,
+                        if (open) "Hide the model and length" else "Choose the model and length",
+                        Modifier.size(18.dp).rotate(if (open) 180f else 0f),
+                        tint = Ork.textSecondary,
+                    )
+                }
+            }
         }
+        if (folding && open) pickers()
     }
 }
 
 /** A compact picker: what is chosen, and a menu of the rest. */
 @Composable
-internal fun Choice(label: String, modifier: Modifier, options: List<Pair<String, String>>, onChoose: (String) -> Unit) {
+internal fun Choice(label: String, modifier: Modifier, options: List<Pair<String, String>>, fill: Boolean = false, onChoose: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box(modifier) {
         Row(
-            Modifier.clip(RoundedCornerShape(Ork.radius6)).background(Ork.surfaceRaised)
+            // [fill]: the picker is drawn across all the room it is given, not only as wide as what it says.
+            (if (fill) Modifier.fillMaxWidth() else Modifier).clip(RoundedCornerShape(Ork.radius6)).background(Ork.surfaceRaised)
                 .border(1.dp, Ork.border, RoundedCornerShape(Ork.radius6))
                 .clickable(enabled = options.isNotEmpty()) { open = true }.padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text(label, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // Filling, the words take the room and the arrow keeps to the right edge.
+            Text(label, Modifier.weight(1f, fill = fill), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Icon(OrkIcons.ChevronDown, null, Modifier.size(16.dp), tint = Ork.textSecondary)
         }
         DropdownMenu(open, { open = false }, containerColor = Ork.surfaceRaised) {
@@ -559,7 +604,81 @@ private fun AddFeedScreen(model: FeedsViewModel, onBack: () -> Unit, onAdded: ()
                 style = MaterialTheme.typography.bodySmall,
                 color = Ork.textMuted,
             )
+            Recommended(state, model)
         }
+    }
+}
+
+/** How many recommendations show before More. */
+private const val RECOMMENDED_SHOWN = 5
+
+/**
+ * Feeds to follow next, under the form: the directory's other feeds of the topics and countries the workspace's own
+ * are filed under, each saying which led there, added in a tap. Nothing at all where there is nothing to suggest.
+ */
+@Composable
+private fun Recommended(state: FeedsState, model: FeedsViewModel) {
+    val adding = state.adding
+    var all by rememberSaveable { mutableStateOf(false) }
+    val followed = state.sources.orEmpty().mapNotNull { it.url?.let(Feeds::sameAddress) }.toSet()
+    val left = adding.recommended.orEmpty().filter { Feeds.sameAddress(it.url) !in followed }
+    if (left.isEmpty()) return
+    SectionLabel("Recommended", Modifier.padding(top = 12.dp))
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(Ork.radius6)).background(Ork.surfaceRaised)
+            .border(1.dp, Ork.border, RoundedCornerShape(Ork.radius6)),
+    ) {
+        val shown = if (all) left else left.take(RECOMMENDED_SHOWN)
+        shown.forEachIndexed { index, one ->
+            if (index > 0) HorizontalDivider(color = Ork.border)
+            Row(
+                Modifier.fillMaxWidth().padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(OrkIcons.Rss, null, Modifier.size(14.dp), tint = Ork.textMuted)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(one.title.ifBlank { one.url }, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(Feeds.becauseSaid(one.because), style = MaterialTheme.typography.bodySmall, color = Ork.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    adding.refused[one.url]?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Ork.danger) }
+                }
+                if (adding.addingRecommended == one.url) {
+                    Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(Modifier.size(16.dp), color = Ork.accent, strokeWidth = 2.dp)
+                    }
+                } else {
+                    OrkIconButton(OrkIcons.Plus, "Add ${one.title}", { model.addRecommended(one) }, Modifier.size(40.dp),
+                        enabled = adding.addingRecommended == null, iconSize = 16.dp)
+                }
+            }
+        }
+    }
+    if (left.size > RECOMMENDED_SHOWN) {
+        Text(
+            if (all) "Fewer" else "${left.size - RECOMMENDED_SHOWN} more",
+            Modifier.clip(RoundedCornerShape(Ork.radius6)).clickable { all = !all }.padding(vertical = 4.dp),
+            style = MaterialTheme.typography.labelLarge,
+            color = Ork.accent,
+        )
+    }
+}
+
+/** How far down a list is, in rows, before it offers the way back up: about the web's 400 pixels. */
+private const val TO_TOP_ROWS = 3
+
+/**
+ * Back to the top, at the bottom right of a pane scrolled well down ([lift] above a bigger button already there, centred on it; [gap] above the bottom edge); it fades in and out rather than jumping. The
+ * web's, for the list and the open article alike.
+ */
+@Composable
+internal fun BoxScope.ToTop(shown: Boolean, lift: Dp = 0.dp, gap: Dp = 16.dp, onClick: () -> Unit) {
+    AnimatedVisibility(shown, Modifier.align(Alignment.BottomEnd).padding(start = 16.dp, top = 16.dp, end = if (lift > 0.dp) 20.dp else 16.dp, bottom = gap + lift).navigationBarsPadding(), enter = fadeIn(), exit = fadeOut()) {
+        Box(
+            Modifier.size(44.dp).clip(CircleShape).background(Ork.surfaceRaised).border(1.dp, Ork.border, CircleShape)
+                .clickable(role = Role.Button, onClickLabel = "Back to top", onClick = onClick)
+                .semantics { contentDescription = "Back to top" },
+            contentAlignment = Alignment.Center,
+        ) { Icon(OrkIcons.ArrowUp, null, Modifier.size(18.dp), tint = Ork.textSecondary) }
     }
 }
 

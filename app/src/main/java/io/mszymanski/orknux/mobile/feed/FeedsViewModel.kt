@@ -19,6 +19,9 @@ import java.io.IOException
 private const val SEARCH_PAUSE_MS = 300L
 private const val PREVIEW_PAUSE_MS = 600L
 
+/** As many recommendations as the web asks for in Discover; the add page shows five until asked for more. */
+private const val RECOMMENDATIONS = 50
+
 /** After Refresh on a workflow source, when to look for what its run returned: its entries arrive when the run ends. */
 private val WORKFLOW_LOOKS_MS = listOf(3_000L, 10_000L, 30_000L)
 
@@ -67,6 +70,12 @@ data class Adding(
     val previewing: Boolean = false,
     val problem: String? = null,
     val saving: Boolean = false,
+    /** Feeds to follow next, asked once each time the page opens; null until answered. */
+    val recommended: List<FeedRecommendation>? = null,
+    /** The address of the recommendation being added, one at a time. */
+    val addingRecommended: String? = null,
+    /** Why a recommendation could not be added, by its address. */
+    val refused: Map<String, String> = emptyMap(),
 )
 
 class FeedsViewModel(
@@ -422,6 +431,31 @@ class FeedsViewModel(
     fun startAdding() {
         previewJob?.cancel()
         _state.update { it.copy(adding = Adding()) }
+        val workspace = _state.value.workspace ?: return
+        viewModelScope.launch {
+            val found = api.recommendations(workspace.id, RECOMMENDATIONS)
+            _state.update { it.copy(adding = it.adding.copy(recommended = found)) }
+        }
+    }
+
+    /** Follows a recommended feed in one tap; the page stays open for the next, and the feed drops off the list. */
+    fun addRecommended(one: FeedRecommendation) {
+        val workspace = _state.value.workspace ?: return
+        if (_state.value.adding.addingRecommended != null) return
+        _state.update { it.copy(adding = it.adding.copy(addingRecommended = one.url, refused = it.adding.refused - one.url)) }
+        viewModelScope.launch {
+            try {
+                api.addRss(workspace.id, one.url, "")
+                reload(workspace.id)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: IOException) {
+                val why = failure.message ?: "That did not work."
+                _state.update { it.copy(adding = it.adding.copy(refused = it.adding.refused + (one.url to why))) }
+            } finally {
+                _state.update { it.copy(adding = it.adding.copy(addingRecommended = null)) }
+            }
+        }
     }
 
     /** The address as it is typed, read once typing pauses, so what it leads to shows before it is added. */

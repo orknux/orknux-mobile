@@ -1,5 +1,8 @@
 package io.mszymanski.orknux.mobile.feed
 
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalDensity
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.Color as AndroidColor
@@ -107,59 +110,73 @@ internal fun FeedReaderScreen(model: FeedsViewModel, base: String, itemId: Strin
 private fun Article(state: FeedsState, item: FeedItem, model: FeedsViewModel, base: String) {
     val reader = state.reader
     var folded by rememberSaveable { mutableStateOf(false) }
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 14.dp).navigationBarsPadding(),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text(
-            listOfNotNull(item.sourceName, whenLine(item.publishedAt), item.author?.takeIf { it.isNotBlank() }).joinToString(" · "),
-            style = MaterialTheme.typography.labelMedium,
-            color = Ork.textMuted,
-        )
-        Text(item.title, style = MaterialTheme.typography.headlineSmall, color = Ork.textPrimary)
+    val scroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
+    val farDown = with(LocalDensity.current) { TO_TOP.roundToPx() }
+    Box(Modifier.fillMaxSize()) {
+        Column(
+            // Room under the last line for the back-to-top button, so at the very end it sits below the words, never on them.
+            Modifier.fillMaxSize().verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = TO_TOP_GAP + 44.dp + 16.dp).navigationBarsPadding(),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                listOfNotNull(item.sourceName, whenLine(item.publishedAt), item.author?.takeIf { it.isNotBlank() }).joinToString(" · "),
+                style = MaterialTheme.typography.labelMedium,
+                color = Ork.textMuted,
+            )
+            Text(item.title, style = MaterialTheme.typography.headlineSmall, color = Ork.textPrimary)
 
-        SummarizeControls(state, reader.summarizing, reader.summary != null, model::summarize, model)
-        reader.summaryError?.let { Banner(it) }
-        reader.summary?.let { summary ->
-            Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(Ork.radius8)).background(Ork.surfaceRaised)
-                    .border(1.dp, Ork.border, RoundedCornerShape(Ork.radius8)),
-            ) {
-                Row(
-                    Modifier.fillMaxWidth().clickable { folded = !folded }.padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+            SummarizeControls(state, reader.summarizing, reader.summary != null, model::summarize, model, folding = true)
+            reader.summaryError?.let { Banner(it) }
+            reader.summary?.let { summary ->
+                Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(Ork.radius8)).background(Ork.surfaceRaised)
+                        .border(1.dp, Ork.border, RoundedCornerShape(Ork.radius8)),
                 ) {
-                    Icon(OrkIcons.Sparkles, null, Modifier.size(14.dp), tint = Ork.accent)
-                    SectionLabel("Summary")
-                    Text(
-                        if (folded) summary.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty().trimStart('#', '-', '*', ' ') else "",
-                        Modifier.weight(1f),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Ork.textMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Icon(OrkIcons.ChevronDown, if (folded) "Open the summary" else "Fold the summary", Modifier.size(16.dp).rotate(if (folded) 0f else 180f), tint = Ork.textSecondary)
+                    Row(
+                        Modifier.fillMaxWidth().clickable { folded = !folded }.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(OrkIcons.Sparkles, null, Modifier.size(14.dp), tint = Ork.accent)
+                        SectionLabel("Summary")
+                        Text(
+                            if (folded) summary.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty().trimStart('#', '-', '*', ' ') else "",
+                            Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Ork.textMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Icon(OrkIcons.ChevronDown, if (folded) "Open the summary" else "Fold the summary", Modifier.size(16.dp).rotate(if (folded) 0f else 180f), tint = Ork.textSecondary)
+                    }
+                    if (!folded) MarkdownText(summary, base, Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp))
                 }
-                if (!folded) MarkdownText(summary, base, Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp))
             }
-        }
 
-        val article = reader.article
-        when {
-            reader.articleError != null -> {
-                Banner(reader.articleError, color = Ork.amber, background = Ork.amberSoft, border = Ork.amberSoft)
-                Feeds.plain(item.summary).takeIf { it.isNotEmpty() }?.let { Text(it, style = MaterialTheme.typography.bodyLarge, color = Ork.textBody) }
-            }
-            article == null -> Text("Reading the article…", style = MaterialTheme.typography.bodySmall, color = Ork.textMuted)
-            else -> {
-                article.problem?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Ork.amber) }
-                ArticleView(article.html.ifBlank { "<p>${escape(Feeds.plain(item.summary))}</p>" }, item.link)
+            val article = reader.article
+            when {
+                reader.articleError != null -> {
+                    Banner(reader.articleError, color = Ork.amber, background = Ork.amberSoft, border = Ork.amberSoft)
+                    Feeds.plain(item.summary).takeIf { it.isNotEmpty() }?.let { Text(it, style = MaterialTheme.typography.bodyLarge, color = Ork.textBody) }
+                }
+                article == null -> Text("Reading the article…", style = MaterialTheme.typography.bodySmall, color = Ork.textMuted)
+                else -> {
+                    article.problem?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Ork.amber) }
+                    ArticleView(article.html.ifBlank { "<p>${escape(Feeds.plain(item.summary))}</p>" }, item.link)
+                }
             }
         }
+        // Nothing under it but Android's navigation bar: it sits close to it.
+        ToTop(scroll.value > farDown, gap = TO_TOP_GAP) { scope.launch { scroll.animateScrollTo(0) } }
     }
 }
+
+/** How far down an article is before it offers the way back up: the web's 400 pixels, as a phone measures them. */
+private val TO_TOP = 400.dp
+
+/** How far above the bottom edge the article's back-to-top button sits. */
+private val TO_TOP_GAP = 4.dp
 
 /**
  * The article as the server cleaned it: no scripts run, links open in the phone's browser, and pictures load from

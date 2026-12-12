@@ -1,0 +1,13 @@
+<!-- The mark as Android draws a status bar icon: one colour, the shape alone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="162" android:viewportHeight="162">
+    <group android:translateX="-19" android:translateY="-17">
+        <path android:fillType="evenOdd" android:fillColor="#FFFFFFFF"
+            android:pathData="M42,29 L67,50 L133,50 L158,29 L154,64 L181,113 L151,167 L49,167 L19,113 L46,64 Z M147,109 A47,47 0 1 0 53,109 A47,47 0 1 0 147,109 Z" />
+        <path android:pathData="M81,125 L112,129 L121,96 Z" android:strokeColor="#FFFFFFFF" android:strokeWidth="8" android:strokeLineJoin="round" />
+        <path android:fillColor="#FFFFFFFF" android:pathData="M70,125 a11,11 0 1 0 22,0 a11,11 0 1 0 -22,0" />
+        <path android:fillColor="#FFFFFFFF" android:pathData="M101,129 a11,11 0 1 0 22,0 a11,11 0 1 0 -22,0" />
+        <path android:fillColor="#FFFFFFFF" android:pathData="M110,96 a11,11 0 1 0 22,0 a11,11 0 1 0 -22,0" />
+    </group>
+</vector>
