@@ -10,6 +10,8 @@ perspectives (Flow, Design, Explore, Workspace) will join it.
   <img src="docs/screens/4-voice.png" width="200" alt="Voice mode">
   <img src="docs/screens/10-feeds.png" width="200" alt="Feeds">
   <img src="docs/screens/11-article.png" width="200" alt="A feed entry with its summary">
+  <img src="docs/screens/13-document.png" width="200" alt="A document in the editor">
+  <img src="docs/screens/15-sheet.png" width="200" alt="A sheet">
   <img src="docs/screens/8-agent.png" width="200" alt="An agent's settings">
   <img src="docs/screens/9-tools.png" width="200" alt="An agent's tools">
 </p>

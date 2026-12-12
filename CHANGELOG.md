@@ -5,6 +5,22 @@ What changed in each release, one line per change.
 Written for the person deciding whether to upgrade: the change and the one thing
 worth knowing about it. Not a list of commits, which git already keeps.
 
+## 0.1.4
+
+### ✨ Added
+- Documents: a workspace's documents by catalog, opened in the same editor as the web, with headings, bold and the rest, lists, links, tables and colours from a bar above the keyboard. It saves a moment after you stop typing and when you leave; if someone saved meanwhile, both sets of changes are kept.
+- Sheets: each tab as a grid of what its cells come to; tap a cell to change what is typed in it, formulas included.
+- Make a new document or sheet from the + at the bottom right of their lists.
+- Notifications for what is new on the bell, checked about every 15 minutes while you are signed in; a switch in Options turns them off.
+- Feeds recommends sources to follow, from the topics and countries of the ones you have, each added in one tap.
+- A button back to the top in a long feed list or article.
+- An eye beside the password or access token on sign-in shows what you typed.
+- Options shows the server's address, to copy for signing in on another phone.
+
+### 🔧 Changed
+- In an article, Summarize stands alone; the model and length it uses are behind the arrow beside it, and stay as you last chose them.
+- The bottom bar's labels stay on one line, Documents shortened to Docs.
+
 ## 0.1.3
 
 ### ✨ Added

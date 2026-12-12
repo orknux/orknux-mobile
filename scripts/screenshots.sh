@@ -56,6 +56,7 @@ mkdir -p "$OUT"
 "$ADB" shell pm clear io.mszymanski.orknux.mobile > /dev/null
 # Clearing takes the permissions with it, and voice mode's prompt would be in the picture.
 "$ADB" shell pm grant io.mszymanski.orknux.mobile android.permission.RECORD_AUDIO
+"$ADB" shell pm grant io.mszymanski.orknux.mobile android.permission.POST_NOTIFICATIONS
 "$ADB" shell am start -n io.mszymanski.orknux.mobile/.MainActivity > /dev/null
 pause 5
 $E shot "$OUT/1-connect.png"
@@ -100,6 +101,20 @@ press ' Tools$' 3
 $E shot "$OUT/9-tools.png"
 $E key KEYCODE_BACK
 pause 1
+$E key KEYCODE_BACK
+pause 2
+
+press ' Docs$' 3
+$E shot "$OUT/12-documents.png"
+press ' Refund policy$' 5
+$E shot "$OUT/13-document.png"
+$E key KEYCODE_BACK
+pause 2
+
+press ' Sheets$' 3
+$E shot "$OUT/14-sheets.png"
+press ' Refunds by month$' 4
+$E shot "$OUT/15-sheet.png"
 $E key KEYCODE_BACK
 pause 2
 press ' Chat$' 3

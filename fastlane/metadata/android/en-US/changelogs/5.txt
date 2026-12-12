@@ -1,0 +1,6 @@
+• Documents: open and write in your workspace's documents, with the web's editor and a formatting bar.
+• Sheets: see each tab as a grid and change its cells.
+• Make new documents and sheets from the + button.
+• Notifications for what is new on the bell.
+• Feeds recommends sources to follow, and a button takes you back to the top.
+• Show the password on sign-in, and the server's address in Options.
