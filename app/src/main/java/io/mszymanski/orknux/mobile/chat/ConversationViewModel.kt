@@ -53,6 +53,12 @@ data class ConversationState(
     val agents: List<Agent> = emptyList(),
     /** A new chat's choices, held until its first message makes it. */
     val pickedAgent: Agent? = null,
+    /** A new chat put on a model alone, held as [pickedAgent] is. */
+    val pickedModel: ModelName? = null,
+    /** A server from 1.7.0: models in the picker beside agents, and a finished goal that can be put away. */
+    val since170: Boolean = false,
+    /** Why the last question has no answer, where a turn failed on it; null where it did not, or the server cannot say. */
+    val failure: ChatFailure? = null,
     val pickedMode: ChatMode = ChatMode.AUTO,
     val effort: ChatEffort? = null,
     val requests: List<InteractionRequest> = emptyList(),
@@ -89,7 +95,17 @@ data class ConversationState(
         }
 
     val mode: ChatMode get() = chat?.mode ?: pickedMode
-    val answeredBy: String? get() = chat?.answeredBy ?: pickedAgent?.name
+    val answeredBy: String? get() = chat?.answeredBy ?: pickedAgent?.name ?: pickedModel?.name
+
+    /** The kind of provider behind whoever answers, for its mark; null on a server before 1.7.0. */
+    val answererProvider: String?
+        get() = chat?.providerType ?: currentAgent?.providerType ?: pickedModel?.providerType
+
+    /** The chat models the picker offers, where it offers any. */
+    val chatModels: List<ModelName> get() = if (since170) goalModels else emptyList()
+
+    /** On a model alone, chosen or about to be. */
+    val onModel: Boolean get() = chat?.onModel ?: (pickedModel != null)
     val openRequests: List<InteractionRequest> get() = requests.filter { it.isOpen }
 }
 
@@ -150,6 +166,7 @@ class ConversationViewModel(
         }
         viewModelScope.launch {
             runCatching { api.chatModels(workspaceId) }.onSuccess { found -> _state.update { it.copy(goalModels = found) } }
+            runCatching { api.modelsChattable() }.onSuccess { offered -> _state.update { it.copy(since170 = offered) } }
         }
         viewModelScope.launch {
             val marker = runCatching { api.commandMarker(workspaceId) }.getOrNull() ?: return@launch
@@ -162,7 +179,7 @@ class ConversationViewModel(
     private suspend fun makeChat() {
         try {
             val agent = _state.value.pickedAgent?.id
-            val made = api.start(workspaceId, agent)
+            val made = api.start(workspaceId, agent, modelId = _state.value.pickedModel?.id)
             id = made.id
             madeHere = true
             val moded = runCatching { api.setMode(made.id, ChatMode.AUTO) }.getOrDefault(made)
@@ -236,6 +253,7 @@ class ConversationViewModel(
             }
             refreshEffort()
             refreshRequests()
+            refreshFailure()
             if (markRead) runCatching { api.markRead(chat) }
             refreshSuggestions()
         } catch (cancelled: CancellationException) {
@@ -281,6 +299,17 @@ class ConversationViewModel(
         runCatching { api.suggestions(chat) }.onSuccess { found ->
             _state.update { if (it.live == null) it.copy(suggestions = found) else it }
         }
+    }
+
+    /** Why the last question went unanswered, asked as the web asks it: only where the person's line is the last one. */
+    private suspend fun refreshFailure() {
+        val chat = id ?: return
+        val last = _state.value.lines.lastOrNull()
+        if (_state.value.live != null || last?.role != "user") {
+            _state.update { it.copy(failure = null) }
+            return
+        }
+        runCatching { api.failure(chat) }.onSuccess { found -> _state.update { it.copy(failure = found) } }
     }
 
     private fun fail(message: String) = _state.update { it.copy(error = message) }
@@ -420,12 +449,13 @@ class ConversationViewModel(
                 pending = emptyList(),
                 suggestions = emptyList(),
                 error = null,
+                failure = null,
                 lastTurn = null,
             )
         }
         listener?.onTurnBegan()
         try {
-            val chat = id ?: api.start(workspaceId, before.pickedAgent?.id).let { made ->
+            val chat = id ?: api.start(workspaceId, before.pickedAgent?.id, modelId = before.pickedModel?.id).let { made ->
                 id = made.id
                 val moded = if (before.pickedMode != ChatMode.DEFAULT) api.setMode(made.id, before.pickedMode) else made
                 _state.update { it.copy(chat = moded) }
@@ -465,6 +495,7 @@ class ConversationViewModel(
                     live = LiveTurn(),
                     suggestions = emptyList(),
                     error = null,
+                    failure = null,
                     lastTurn = null,
                 )
             }
@@ -490,6 +521,7 @@ class ConversationViewModel(
         _state.update { it.copy(live = null) }
         listener?.onTurnOver()
         refreshRequests()
+        refreshFailure()
         refreshEffort()
         if (chat != null) runCatching { api.markRead(chat) }
         refreshSuggestions()
@@ -553,7 +585,7 @@ class ConversationViewModel(
 
     private suspend fun enterFollowedTurn(chat: String, kept: Int?) {
         val lines = runCatching { withCommands(api.messages(chat)) }.getOrDefault(_state.value.lines)
-        _state.update { it.copy(lines = if (kept != null) lines.take(kept) else lines, live = LiveTurn(), suggestions = emptyList()) }
+        _state.update { it.copy(lines = if (kept != null) lines.take(kept) else lines, live = LiveTurn(), suggestions = emptyList(), failure = null) }
         listener?.onTurnBegan()
     }
 
@@ -563,6 +595,7 @@ class ConversationViewModel(
         _state.update { it.copy(live = null) }
         listener?.onTurnOver()
         refreshRequests()
+        refreshFailure()
         runCatching { api.markRead(chat) }
         refreshSuggestions()
     }
@@ -649,7 +682,7 @@ class ConversationViewModel(
     fun chooseAgent(agent: Agent) {
         val chat = id
         if (chat == null) {
-            _state.update { it.copy(pickedAgent = agent) }
+            _state.update { it.copy(pickedAgent = agent, pickedModel = null) }
             return
         }
         viewModelScope.launch {
@@ -660,6 +693,38 @@ class ConversationViewModel(
                 refreshEffort()
             } catch (refused: IOException) {
                 fail(refused.message ?: "That could not be changed.")
+            }
+        }
+    }
+
+    /** The chat on [model] alone: no agent, and none of an agent's tools, skills, memory or instructions. */
+    fun chooseModel(model: ModelName) {
+        val chat = id
+        if (chat == null) {
+            _state.update { it.copy(pickedModel = model, pickedAgent = null) }
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val fresh = api.chooseModel(chat, model.id)
+                _state.update { it.copy(chat = fresh) }
+                refreshEffort()
+            } catch (refused: IOException) {
+                fail(refused.message ?: "That could not be changed.")
+            }
+        }
+    }
+
+    /** The finished goal put away, as the web's card offers once it is over. */
+    fun dismissGoal() {
+        val chat = id ?: return
+        val held = _state.value.goal ?: return
+        if (held.running) return
+        _state.update { it.copy(goal = null) }
+        viewModelScope.launch {
+            runCatching { api.dismissGoal(chat) }.onFailure { failure ->
+                _state.update { it.copy(goal = held) }
+                fail(failure.message ?: "Could not dismiss the goal.")
             }
         }
     }

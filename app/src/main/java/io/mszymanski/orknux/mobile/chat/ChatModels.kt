@@ -42,7 +42,14 @@ data class ChatSession(
     val agentName: String? = null,
     val llmSessionId: String? = null,
     val mode: ChatMode = ChatMode.DEFAULT,
+    /** Which model answers; with no agent, the chat is on that model alone. Told by a server from 1.7.0. */
+    val modelId: String? = null,
+    /** The kind of provider that model is on, for the answerer's mark. From 1.7.0. */
+    val providerType: String? = null,
 ) {
+    /** On a model alone: no agent, and no tools, skills, memory or instructions. */
+    val onModel: Boolean get() = agentId == null && modelId != null
+
     /** What answers this chat, as the top bar says it. */
     val answeredBy: String? get() = agentName ?: modelName
 }
@@ -142,6 +149,8 @@ data class Agent(
     /** What its skill commands may name: these catalogs, less these skills. */
     val skillCatalogs: List<String> = emptyList(),
     val hiddenSkills: List<String> = emptyList(),
+    /** The kind of provider its model is on: its mark, where it has no icon of its own. From 1.7.0. */
+    val providerType: String? = null,
 ) {
     val usable: Boolean get() = enabled && modelId != null
 }

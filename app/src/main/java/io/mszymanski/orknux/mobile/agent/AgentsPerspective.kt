@@ -1,5 +1,6 @@
 package io.mszymanski.orknux.mobile.agent
 
+import io.mszymanski.orknux.mobile.design.AgentFace
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -73,6 +74,7 @@ val AgentsPerspective = Perspective(
     route = "agents",
     label = "Agents",
     icon = OrkIcons.Bot,
+    module = "ai.agents",
 ) { context ->
     navigation(startDestination = LIST, route = "agents") {
         composable(LIST) { entry ->
@@ -201,7 +203,7 @@ private fun AgentRow(agent: AgentSummary, onOpen: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        AvatarIcon(OrkIcons.Bot)
+        AgentFace(agent.providerType)
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(agent.name, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)

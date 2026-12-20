@@ -21,6 +21,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import io.mszymanski.orknux.mobile.OrknuxApp
 import io.mszymanski.orknux.mobile.R
+import io.mszymanski.orknux.mobile.shell.Opening
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -92,7 +93,8 @@ class BellWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             val open = PendingIntent.getActivity(
                 context,
                 item.number.toInt(),
-                Intent(Intent.ACTION_VIEW, Uri.parse(Bell.address(base, item))),
+                // Opened in the app where it can draw it, on the web where it cannot.
+                Bell.route(item)?.let { route -> Opening.intent(context, route) } ?: Intent(Intent.ACTION_VIEW, Uri.parse(Bell.address(base, item))),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
             val notification = NotificationCompat.Builder(context, if (item.aboutTask) TASKS else ISSUES)

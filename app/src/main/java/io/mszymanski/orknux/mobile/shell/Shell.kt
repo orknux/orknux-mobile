@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,6 +33,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.TextButton
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import kotlinx.coroutines.launch
 import io.mszymanski.orknux.mobile.design.Banner
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -45,6 +47,8 @@ import io.mszymanski.orknux.mobile.core.AppSession
 import io.mszymanski.orknux.mobile.core.LocalNetwork
 import io.mszymanski.orknux.mobile.docs.DocumentsPerspective
 import io.mszymanski.orknux.mobile.sheet.SheetsPerspective
+import io.mszymanski.orknux.mobile.issue.IssuesPerspective
+import io.mszymanski.orknux.mobile.task.TasksPerspective
 import io.mszymanski.orknux.mobile.notify.Notifications
 import io.mszymanski.orknux.mobile.core.OrknuxClient
 import io.mszymanski.orknux.mobile.design.Ork
@@ -57,7 +61,9 @@ import io.mszymanski.orknux.mobile.signin.SignInScreen
 private const val PINNED_BY_DEFAULT = 5
 
 /** Every perspective this app has, in the order the top-left menu lists them. The next one goes here. */
-val Perspectives: List<Perspective> = listOf(ChatPerspective, FeedsPerspective, AgentsPerspective, DocumentsPerspective, SheetsPerspective)
+val Perspectives: List<Perspective> = listOf(
+    ChatPerspective, FeedsPerspective, AgentsPerspective, DocumentsPerspective, SheetsPerspective, IssuesPerspective, TasksPerspective,
+)
 
 @Composable
 fun OrknuxRoot(session: AppSession) {
@@ -103,6 +109,14 @@ private fun Shell(session: AppSession, client: OrknuxClient) {
         if (LocalNetwork.granted(context)) localRefused = false
         onPauseOrDispose { }
     }
+    // What an administrator switched off, asked again on every return: those perspectives are not offered.
+    var off by remember { mutableStateOf(emptySet<String>()) }
+    val scope = rememberCoroutineScope()
+    LifecycleResumeEffect(client) {
+        val asking = scope.launch { off = switchedOff(client) }
+        onPauseOrDispose { asking.cancel() }
+    }
+    val offered = Perspectives.filterNot { it.switchedOff(off) }
 
     // To another perspective, keeping where each one was: from the menu and from the bar alike.
     val switchTo: (Perspective) -> Unit = remember(navController) {
@@ -112,6 +126,16 @@ private fun Shell(session: AppSession, client: OrknuxClient) {
                 launchSingleTop = true
                 restoreState = true
             }
+        }
+    }
+
+    // A notification pressed: its issue or task, over wherever the app was.
+    val opening by Opening.route.collectAsState()
+    LaunchedEffect(opening) {
+        opening?.let { route ->
+            Opening.done()
+            // Not single-top: every task shares one destination, and that would keep the task already open.
+            runCatching { navController.navigate(route) }
         }
     }
 
@@ -131,9 +155,17 @@ private fun Shell(session: AppSession, client: OrknuxClient) {
             // On a perspective's first screen only: a conversation or a settings page takes the whole height.
             val home = destination != null && destination.parent?.startDestinationRoute == destination.route &&
                 Perspectives.any { it.route == destination.parent?.route }
-            val bar = Perspectives.filter { it.route in pinned }
+            val bar = offered.filter { it.route in pinned }
+            // Switched off while open: on to the first one still offered.
+            val here = destination?.hierarchy?.firstNotNullOfOrNull { node -> Perspectives.firstOrNull { it.route == node.route } }
+            LaunchedEffect(here, offered) {
+                if (here != null && here !in offered) offered.firstOrNull()?.let(switchTo)
+            }
             val barShown = home && bar.isNotEmpty()
-            CompositionLocalProvider(LocalPins provides Pins(pinned) { route, on -> session.pin(if (on) pinned + route else pinned - route) }) {
+            CompositionLocalProvider(
+                LocalPins provides Pins(pinned) { route, on -> session.pin(if (on) pinned + route else pinned - route) },
+                LocalOffered provides offered,
+            ) {
             // Above the bottom bar, the bar stands between a screen and Android's navigation bar: nothing there pads for it.
             NavHost(
                 navController, startDestination = Perspectives.first().route,

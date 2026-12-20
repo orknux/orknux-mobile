@@ -173,6 +173,40 @@ fun OrkField(
     )
 }
 
+/** [OrkField] for a writer that needs the caret too, as one completing a word does. */
+@Composable
+fun OrkField(
+    field: TextFieldValue,
+    onFieldChange: (TextFieldValue) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    singleLine: Boolean = false,
+    enabled: Boolean = true,
+) {
+    val text = MaterialTheme.typography.bodyLarge.copy(color = Ork.textPrimary)
+    BasicTextField(
+        field,
+        onFieldChange,
+        modifier.fillMaxWidth(),
+        enabled = enabled,
+        singleLine = singleLine,
+        textStyle = text,
+        cursorBrush = SolidColor(Ork.accent),
+        decorationBox = { inner ->
+            Box(
+                Modifier.fillMaxWidth().defaultMinSize(minHeight = Ork.control)
+                    .background(Ork.surfaceRaised, RoundedCornerShape(Ork.radius6))
+                    .border(1.dp, Ork.border, RoundedCornerShape(Ork.radius6))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                if (field.text.isEmpty()) Text(placeholder, style = text, color = Ork.textMuted, maxLines = 1)
+                inner()
+            }
+        },
+    )
+}
+
 @Composable
 fun FieldLabel(text: String) {
     Text(text, style = MaterialTheme.typography.labelMedium, color = Ork.textSecondary)

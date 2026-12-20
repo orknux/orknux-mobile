@@ -117,7 +117,37 @@ press ' Refunds by month$' 4
 $E shot "$OUT/15-sheet.png"
 $E key KEYCODE_BACK
 pause 2
+
+# Issues and Tasks are not on the bottom bar: the title above the list opens the menu that has them.
+press ' Sheets$' 2
+press ' Issues$' 4
+$E shot "$OUT/16-issues.png"
+press 'Refund export misses partial refunds' 5
+$E shot "$OUT/17-issue.png"
+$E key KEYCODE_BACK
+pause 2
+press ' Boards$' 5
+$E shot "$OUT/18-board.png"
+$E key KEYCODE_BACK
+pause 2
+
+press ' Issues$' 2
+press ' Tasks$' 4
+$E shot "$OUT/19-tasks.png"
+press 'Find the partial refunds the export misses' 5
+$E shot "$OUT/20-task.png"
+$E key KEYCODE_BACK
+pause 2
+
+press ' Tasks$' 2
 press ' Chat$' 3
+press ' Channels$' 3
+$E shot "$OUT/21-channels.png"
+press 'release-planning' 5
+$E shot "$OUT/22-channel.png"
+$E key KEYCODE_BACK
+pause 2
+press ' Chats$' 2
 
 press ' alice$' 2
 press ' Options$' 2

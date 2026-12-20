@@ -32,6 +32,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -163,7 +164,19 @@ private fun Article(state: FeedsState, item: FeedItem, model: FeedsViewModel, ba
                 article == null -> Text("Reading the article…", style = MaterialTheme.typography.bodySmall, color = Ork.textMuted)
                 else -> {
                     article.problem?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Ork.amber) }
-                    ArticleView(article.html.ifBlank { "<p>${escape(Feeds.plain(item.summary))}</p>" }, item.link)
+                    // A post its server marks NSFW keeps its pictures hidden, not even fetched, until asked for - as on the web.
+                    var pictures by rememberSaveable(item.id) { mutableStateOf(!item.sensitive) }
+                    if (!pictures) {
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(Ork.radius8)).background(Ork.amberSoft)
+                                .padding(start = 12.dp, end = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Marked sensitive: its pictures are hidden.", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = Ork.amber)
+                            TextButton({ pictures = true }) { Text("Show them", color = Ork.accent) }
+                        }
+                    }
+                    ArticleView(article.html.ifBlank { "<p>${escape(Feeds.plain(item.summary))}</p>" }, item.link, pictures)
                 }
             }
         }
@@ -184,8 +197,8 @@ private val TO_TOP_GAP = 4.dp
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun ArticleView(html: String, base: String?) {
-    val page = remember(html) { framed(html) }
+private fun ArticleView(html: String, base: String?, pictures: Boolean = true) {
+    val page = remember(html, pictures) { framed(html, pictures) }
     AndroidView(
         factory = { context ->
             WebView(context).apply {
@@ -207,6 +220,7 @@ private fun ArticleView(html: String, base: String?) {
         update = { view ->
             if (view.tag != page) {
                 view.tag = page
+                view.settings.blockNetworkImage = !pictures
                 view.loadDataWithBaseURL(base, page, "text/html", "utf-8", null)
             }
         },
@@ -214,7 +228,7 @@ private fun ArticleView(html: String, base: String?) {
     )
 }
 
-private fun framed(html: String): String = """
+private fun framed(html: String, pictures: Boolean = true): String = """
     <!doctype html><html><head>
     <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="referrer" content="no-referrer">
@@ -233,6 +247,7 @@ private fun framed(html: String): String = """
       table { display: block; overflow-x: auto; border-collapse: collapse; }
       td, th { border: 1px solid ${css(Ork.border)}; padding: 4px 8px; }
       hr { border: 0; border-top: 1px solid ${css(Ork.border)}; }
+      ${if (pictures) "" else "img, picture, video, iframe, svg { display: none !important; }"}
     </style></head><body>$html</body></html>
 """.trimIndent()
 

@@ -52,11 +52,12 @@ fun PerspectiveMenu(
     onPerspective: (Perspective) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val offered = LocalOffered.current
     val current = Perspectives.firstOrNull { it.route == route }
     var open by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     // A search only where the workspaces would not all fit below the header: a long list is found, not scrolled.
-    val searchable = Menu.overflows(Perspectives.size, workspaces.size, LocalConfiguration.current.screenHeightDp)
+    val searchable = Menu.overflows(offered.size, workspaces.size, LocalConfiguration.current.screenHeightDp)
     val listed = if (searchable && query.isNotBlank()) workspaces.filter { it.name.contains(query.trim(), ignoreCase = true) } else workspaces
     Box(modifier) {
         Row(
@@ -83,7 +84,7 @@ fun PerspectiveMenu(
         }
         DropdownMenu(open, { open = false; query = "" }, containerColor = Ork.surfaceRaised) {
             SectionLabel("Perspective", Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
-            Perspectives.forEach { perspective ->
+            offered.forEach { perspective ->
                 DropdownMenuItem(
                     text = { Text(perspective.label) },
                     leadingIcon = { Icon(perspective.icon, null, Modifier.size(18.dp), tint = Ork.textSecondary) },

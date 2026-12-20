@@ -3,7 +3,13 @@ package io.mszymanski.orknux.mobile.chat
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import io.mszymanski.orknux.mobile.group.GroupApi
+import io.mszymanski.orknux.mobile.group.GroupListViewModel
+import io.mszymanski.orknux.mobile.group.GroupScreen
+import io.mszymanski.orknux.mobile.group.GroupViewModel
+import io.mszymanski.orknux.mobile.shell.switchedOff
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -19,11 +25,16 @@ import io.mszymanski.orknux.mobile.shell.Perspective
 
 private const val LIST = "chat/list"
 private const val NEW = "new"
+private const val GROUP = "group/{group}"
+
+/** A channel or direct conversation, as a notification or a link opens one. */
+fun groupRoute(id: String) = "group/$id"
 
 val ChatPerspective = Perspective(
     route = "chat",
     label = "Chat",
     icon = OrkIcons.Message,
+    module = "chat.chats",
 ) { context ->
     navigation(startDestination = LIST, route = "chat") {
         composable(LIST) {
@@ -33,6 +44,14 @@ val ChatPerspective = Perspective(
                     initializer { ChatListViewModel(api, { context.session.lastWorkspace }) { context.session.lastWorkspace = it } }
                 },
             )
+            val groupApi = remember(context.client) { GroupApi(context.client) }
+            val groups: GroupListViewModel = viewModel(factory = viewModelFactory { initializer { GroupListViewModel(groupApi) } })
+            // Offered unless an administrator switched channels off, as the web leaves them out of its sidebar.
+            LaunchedEffect(context.client) {
+                val off = switchedOff(context.client)
+                groups.switchedOff("chat.groups" in off || "chat" in off)
+            }
+            val me by produceState<String?>(null, context.client) { value = runCatching { context.session.user(context.client).username }.getOrNull() }
             ChatListScreen(
                 model,
                 context.userName(),
@@ -41,7 +60,18 @@ val ChatPerspective = Perspective(
                 onOptions = { context.navController.navigate(OPTIONS_ROUTE) },
                 onSignOut = context.session::signOut,
                 onPerspective = context.switchTo,
+                groups = groups,
+                me = me,
+                onOpenGroup = { context.navController.navigate(groupRoute(it.id)) },
             )
+        }
+        composable(GROUP, listOf(navArgument("group") { type = NavType.StringType })) { entry ->
+            val id = entry.arguments?.getString("group").orEmpty()
+            val api = remember(context.client) { GroupApi(context.client) }
+            val model: GroupViewModel = viewModel(
+                factory = viewModelFactory { initializer { GroupViewModel(api, id) { context.session.user(context.client).username } } },
+            )
+            GroupScreen(model, base = context.client.base, onBack = { context.navController.popBackStack() })
         }
         composable(
             "chat/{workspace}/{chat}",

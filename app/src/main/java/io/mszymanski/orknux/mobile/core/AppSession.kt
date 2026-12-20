@@ -61,6 +61,16 @@ class AppSession(context: Context) {
         get() = store.get(KEY_WORKSPACE)
         set(value) = store.put(KEY_WORKSPACE, value)
 
+    /** The issue board last looked at in [workspace], as the web keeps it in its address. */
+    fun lastBoard(workspace: String): String? = store.get("$KEY_BOARD.$workspace")
+
+    fun rememberBoard(workspace: String, board: String?) = store.put("$KEY_BOARD.$workspace", board)
+
+    /** Whether a task's prompt is shown folded to its first lines: chosen on one task, kept for all. */
+    var taskPromptFolded: Boolean
+        get() = store.get(KEY_PROMPT_FOLDED) == "true"
+        set(value) = store.put(KEY_PROMPT_FOLDED, value.toString())
+
     var speechSpeed: Float
         get() = store.get(KEY_SPEED)?.toFloatOrNull() ?: 1f
         set(value) = store.put(KEY_SPEED, value.toString())
@@ -226,6 +236,8 @@ class AppSession(context: Context) {
         const val KEY_COOKIES = "cookies"
         const val KEY_SIGNED_IN = "signedIn"
         const val KEY_WORKSPACE = "workspace"
+        const val KEY_BOARD = "board"
+        const val KEY_PROMPT_FOLDED = "taskPromptFolded"
         const val KEY_SPEED = "speechSpeed"
         const val KEY_ENGINE = "speechEngine"
         const val KEY_LISTEN = "listenEngine"

@@ -11,6 +11,7 @@ import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.material3.TextButton
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -85,6 +86,8 @@ import io.mszymanski.orknux.mobile.design.Banner
 import io.mszymanski.orknux.mobile.design.ConfirmDialog
 import io.mszymanski.orknux.mobile.design.JetBrainsMono
 import io.mszymanski.orknux.mobile.design.Ork
+import io.mszymanski.orknux.mobile.design.MonoLabel
+import io.mszymanski.orknux.mobile.design.ProviderMark
 import io.mszymanski.orknux.mobile.design.OrkIconButton
 import io.mszymanski.orknux.mobile.design.OrkIcons
 import io.mszymanski.orknux.mobile.design.PrimaryButton
@@ -374,6 +377,7 @@ fun ConversationScreen(
             state,
             onBack = onBack,
             onChooseAgent = model::chooseAgent,
+            onChooseModel = model::chooseModel,
             onAgentSettings = onAgentSettings,
             onRename = { renaming = true },
             onPin = { model.setPinned(!(state.chat?.pinned ?: false)) },
@@ -417,16 +421,28 @@ fun ConversationScreen(
                 "EXHAUSTED" -> Ork.amber to Ork.amberSoft
                 else -> Ork.textSecondary to Ork.surfaceHover
             }
-            Text(
-                Goals.line(goal),
+            Row(
                 Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).background(fill, RoundedCornerShape(Ork.radius6))
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                style = MaterialTheme.typography.bodySmall,
-                color = ink,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
-            )
+                    .padding(start = 10.dp, top = 6.dp, bottom = 6.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    Goals.line(goal),
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ink,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                // A finished goal can be put away, as the web's card offers from 1.7.0.
+                if (!goal.running && state.since170) {
+                    OrkIconButton(OrkIcons.Close, "Dismiss the goal", model::dismissGoal, iconSize = 14.dp, tint = ink)
+                }
+            }
         }
+
+        // Why the last question has no answer, a provider's rate limit say, as the web says it under the question.
+        if (state.live == null) state.failure?.let { failure -> Unanswered(failure.reason, model::regenerate) }
 
         (state.error ?: problem)?.let { message ->
             Banner(
@@ -498,6 +514,7 @@ private fun ConversationBar(
     state: ConversationState,
     onBack: () -> Unit,
     onChooseAgent: (Agent) -> Unit,
+    onChooseModel: (ModelName) -> Unit,
     onAgentSettings: (agentId: String) -> Unit,
     onRename: () -> Unit,
     onPin: () -> Unit,
@@ -514,12 +531,15 @@ private fun ConversationBar(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            val choosable = state.agents.isNotEmpty() || state.chatModels.isNotEmpty()
             Box {
                 Row(
-                    Modifier.clip(RoundedCornerShape(Ork.radius4)).clickable(enabled = state.agents.isNotEmpty()) { agents = true },
+                    Modifier.clip(RoundedCornerShape(Ork.radius4)).clickable(enabled = choosable) { agents = true },
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
+                    // Whoever answers, drawn with their provider's mark as the web's button above the chat is.
+                    ProviderMark(state.answererProvider, size = 13.dp)
                     Text(
                         state.answeredBy ?: "Default agent",
                         style = TextStyle(fontFamily = JetBrainsMono, fontSize = 12.sp),
@@ -527,11 +547,36 @@ private fun ConversationBar(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (state.agents.isNotEmpty()) Icon(OrkIcons.ChevronDown, null, Modifier.size(14.dp), tint = Ork.textMuted)
+                    if (choosable) Icon(OrkIcons.ChevronDown, null, Modifier.size(14.dp), tint = Ork.textMuted)
                 }
                 DropdownMenu(agents, { agents = false }, containerColor = Ork.surfaceRaised) {
+                    val models = state.chatModels
+                    // The web's picker: agents, then the workspace's chat models to talk to directly.
+                    if (models.isNotEmpty() && state.agents.isNotEmpty()) PickerHeading("Agents")
                     state.agents.forEach { agent ->
-                        DropdownMenuItem(text = { Text(agent.name) }, onClick = { agents = false; onChooseAgent(agent) })
+                        DropdownMenuItem(
+                            text = { Text(agent.name) },
+                            onClick = { agents = false; onChooseAgent(agent) },
+                            leadingIcon = agent.providerType?.let { type -> { ProviderMark(type) } },
+                        )
+                    }
+                    if (models.isNotEmpty()) {
+                        if (state.agents.isNotEmpty()) HorizontalDivider(color = Ork.border)
+                        PickerHeading("Models")
+                        models.forEach { chatModel ->
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text(chatModel.name)
+                                        chatModel.providerName?.takeIf { it.isNotBlank() }?.let {
+                                            Text(it, style = MaterialTheme.typography.bodySmall, color = Ork.textMuted)
+                                        }
+                                    }
+                                },
+                                onClick = { agents = false; onChooseModel(chatModel) },
+                                leadingIcon = { ProviderMark(chatModel.providerType) },
+                            )
+                        }
                     }
                     state.chat?.agentId?.let { current ->
                         HorizontalDivider(color = Ork.border)
@@ -1009,5 +1054,28 @@ private fun ModePicker(mode: ChatMode, onMode: (ChatMode) -> Unit) {
                 DropdownMenuItem(text = { Text(one.label) }, onClick = { open = false; onMode(one) })
             }
         }
+    }
+}
+
+/** A group's name in the answerer picker. */
+@Composable
+private fun PickerHeading(text: String) {
+    Text(text.uppercase(), Modifier.padding(horizontal = 12.dp, vertical = 6.dp), style = MonoLabel, color = Ork.textMuted)
+}
+
+/** The web's box under a question that went unanswered: that the turn failed, why, and asking again. */
+@Composable
+private fun Unanswered(reason: String, onAskAgain: () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+            .background(Ork.amberSoft, RoundedCornerShape(Ork.radius6))
+            .border(1.dp, Ork.amber.copy(alpha = 0.4f), RoundedCornerShape(Ork.radius6))
+            .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("No answer: the turn failed.", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = Ork.amber)
+            TextButton(onAskAgain) { Text("Ask again", color = Ork.accent) }
+        }
+        Text(reason, Modifier.padding(end = 8.dp), style = MaterialTheme.typography.bodySmall, color = Ork.textBody)
     }
 }

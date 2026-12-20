@@ -155,4 +155,54 @@ class FeedsTest {
             assertEquals("GIST", sent["d"]!!.jsonPrimitive.content)
         }
     }
+
+    @Test
+    fun aSourceSaysWhatItReads() {
+        fun said(json: String) = Feeds.reads(OrknuxJson.decodeFromString(FeedSource.serializer(), json))
+        assertEquals("#rust on mastodon.social", said("""{"id":"1","kind":"MASTODON","mastodon":{"instance":"https://mastodon.social","timeline":"TAG","target":"rust"}}"""))
+        assertEquals("@ana@example.org on mastodon.social", said("""{"id":"1","kind":"MASTODON","mastodon":{"instance":"https://mastodon.social/","timeline":"ACCOUNT","target":"ana@example.org"}}"""))
+        assertEquals("Local timeline on pixelfed.social", said("""{"id":"1","kind":"PIXELFED","pixelfed":{"instance":"https://pixelfed.social","timeline":"LOCAL"}}"""))
+        assertEquals("technology on lemmy.world", said("""{"id":"1","kind":"LEMMY","lemmy":{"instance":"https://lemmy.world","community":"technology","reads":"COMMUNITY"}}"""))
+        assertEquals("All on piefed.social", said("""{"id":"1","kind":"PIEFED","piefed":{"instance":"https://piefed.social","community":"","reads":"ALL"}}"""))
+        assertEquals("Trending videos on framatube.org", said("""{"id":"1","kind":"PEERTUBE","peertube":{"instance":"https://framatube.org","listing":"TRENDING"}}"""))
+        assertEquals("Reddit, no longer read", said("""{"id":"1","kind":"REDDIT"}"""))
+        assertEquals("https://blog.example/feed", said("""{"id":"1","kind":"RSS","url":"https://blog.example/feed"}"""))
+    }
+
+    @Test
+    fun aKindFromANewerServerIsNotTakenForRss() {
+        val source = OrknuxJson.decodeFromString(FeedSource.serializer(), """{"id":"1","kind":"BLUESKY","url":"at://x","canEdit":false,"owner":"ana"}""")
+        assertEquals(FeedSourceKind.OTHER, source.kind)
+        assertFalse(source.canEdit)
+        assertTrue(OrknuxJson.decodeFromString(FeedSource.serializer(), """{"id":"1","kind":"RSS"}""").canEdit)
+    }
+
+    @Test
+    fun onlyTheFieldsOf158AreTakenForAnOlderServer() {
+        assertTrue(Feeds.olderServer("Validation error (FieldUndefined@[feedSources/canEdit]) : Field 'canEdit' in type 'FeedSource' is undefined"))
+        assertTrue(Feeds.olderServer("Field 'sensitive' in type 'FeedItem' is undefined"))
+        assertFalse(Feeds.olderServer("Field 'feedSources' in type 'Query' is undefined"))
+        assertFalse(Feeds.olderServer("Not allowed"))
+    }
+
+    @Test
+    fun anOlderServerIsAskedAgainWithTheFieldsItKnowsAndThenOnlyThose() = runTest {
+        MockWebServer().use { server ->
+            server.start()
+            server.enqueue(
+                MockResponse.Builder()
+                    .body("""{"errors":[{"message":"Validation error (FieldUndefined@[feedSources/canEdit]) : Field 'canEdit' in type 'FeedSource' is undefined"}]}""")
+                    .build(),
+            )
+            server.enqueue(MockResponse.Builder().body("""{"data":{"feedSources":[{"id":"3","kind":"RSS","name":"Blog"}]}}""").build())
+            server.enqueue(MockResponse.Builder().body("""{"data":{"feedSources":[]}}""").build())
+            val api = FeedApi(OrknuxClient(server.url("/").toString().trimEnd('/'), null, okhttp3.CookieJar.NO_COOKIES))
+            assertEquals("Blog", api.sources("1").single().name)
+            assertTrue(api.sources("1").isEmpty())
+            fun asked() = OrknuxJson.parseToJsonElement(server.takeRequest().body!!.utf8()).jsonObject["query"]!!.jsonPrimitive.content
+            assertTrue("canEdit" in asked())
+            assertFalse("canEdit" in asked())
+            assertFalse("canEdit" in asked())
+        }
+    }
 }

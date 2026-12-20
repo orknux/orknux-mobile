@@ -1,5 +1,9 @@
 package io.mszymanski.orknux.mobile.chat
 
+import io.mszymanski.orknux.mobile.design.ProviderMark
+import io.mszymanski.orknux.mobile.group.GroupListViewModel
+import io.mszymanski.orknux.mobile.group.GroupChat
+import io.mszymanski.orknux.mobile.group.ChannelsTab
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -72,8 +76,17 @@ fun ChatListScreen(
     onOptions: () -> Unit,
     onSignOut: () -> Unit,
     onPerspective: (Perspective) -> Unit,
+    /** The channels beside the chats; null where the server has them switched off. */
+    groups: GroupListViewModel? = null,
+    me: String? = null,
+    onOpenGroup: (GroupChat) -> Unit = {},
 ) {
     val state by model.state.collectAsState()
+    val groupState = groups?.state?.collectAsState()?.value
+    val channelsOffered = groups != null && groupState?.off != true
+    var tab by rememberSaveable { mutableStateOf(0) }
+    val onChannels = channelsOffered && tab == 1
+    LaunchedEffect(state.workspace?.id) { groups?.show(state.workspace?.id) }
     var query by rememberSaveable { mutableStateOf("") }
     var acting by remember { mutableStateOf<ChatSession?>(null) }
     var renaming by remember { mutableStateOf<ChatSession?>(null) }
@@ -83,6 +96,7 @@ fun ChatListScreen(
     val scope = rememberCoroutineScope()
     LifecycleResumeEffect(Unit) {
         model.refresh()
+        groups?.refresh()
         val looking = scope.launch { model.keepFresh() }
         onPauseOrDispose { looking.cancel() }
     }
@@ -99,15 +113,22 @@ fun ChatListScreen(
         HorizontalDivider(color = Ork.border)
 
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                SectionLabel("User chats", Modifier.weight(1f))
-                PrimaryButton("+ New", { state.workspace?.let { onNew(it.id) } }, enabled = state.workspace != null, compact = true)
+            if (channelsOffered) {
+                Tabs(listOf("Chats", "Channels"), tab) { tab = it }
             }
-            OrkField(query, { query = it }, "Search chats…", leading = OrkIcons.Search)
+            if (!onChannels) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    SectionLabel("User chats", Modifier.weight(1f))
+                    PrimaryButton("+ New", { state.workspace?.let { onNew(it.id) } }, enabled = state.workspace != null, compact = true)
+                }
+            }
+            OrkField(query, { query = it }, if (onChannels) "Search channels…" else "Search chats…", leading = OrkIcons.Search)
             state.error?.let { Banner(it) }
         }
 
-        PullToRefreshBox(state.refreshing, model::refresh, Modifier.weight(1f)) {
+        if (onChannels && groups != null) {
+            ChannelsTab(groups, query, me, onOpenGroup, Modifier.weight(1f))
+        } else PullToRefreshBox(state.refreshing, model::refresh, Modifier.weight(1f)) {
             val chats = state.chats
             val found = chats?.filter { query.isBlank() || it.title.contains(query.trim(), ignoreCase = true) }.orEmpty()
             when {
@@ -197,7 +218,10 @@ private fun ChatRow(chat: ChatSession, onOpen: (ChatSession) -> Unit, onAct: (Ch
             )
             val by = listOfNotNull(chat.answeredBy, whenLine(chat.lastMessageAt ?: chat.createdAt)).joinToString(" · ")
             if (by.isNotEmpty()) {
-                Text(by, style = MaterialTheme.typography.bodySmall, color = Ork.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    ProviderMark(chat.providerType, size = 12.dp, tint = Ork.textMuted)
+                    Text(by, style = MaterialTheme.typography.bodySmall, color = Ork.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
         if (unread) UnreadPill(chat.unreadCount)
@@ -259,3 +283,23 @@ private val TIME = DateTimeFormatter.ofPattern("MMM d, HH:mm")
 /** An ISO-8601 instant in this device's zone, or null for one that is not. */
 fun whenLine(iso: String?): String? =
     iso?.let { runCatching { TIME.format(Instant.parse(it).atZone(ZoneId.systemDefault())) }.getOrNull() }
+
+/** Two or more views of one list, as segments under the bar. */
+@Composable
+private fun Tabs(labels: List<String>, chosen: Int, onChoose: (Int) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(Ork.radius8)).background(Ork.surfaceRaised).border(1.dp, Ork.border, RoundedCornerShape(Ork.radius8)).padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        labels.forEachIndexed { index, label ->
+            val on = index == chosen
+            Box(
+                Modifier.weight(1f).clip(RoundedCornerShape(Ork.radius6)).background(if (on) Ork.surfaceHover else Ork.surfaceRaised)
+                    .clickable { onChoose(index) }.padding(vertical = 7.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(label, style = MaterialTheme.typography.labelLarge, color = if (on) Ork.textPrimary else Ork.textSecondary)
+            }
+        }
+    }
+}

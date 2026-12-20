@@ -107,6 +107,7 @@ val FeedsPerspective = Perspective(
     route = GRAPH,
     label = "Feeds",
     icon = OrkIcons.Newspaper,
+    module = "explore.feeds",
 ) { context ->
     navigation(startDestination = LIST, route = GRAPH) {
         composable(LIST) { entry ->
@@ -452,7 +453,7 @@ private fun FeedSourcesScreen(model: FeedsViewModel, onBack: () -> Unit, onAdd: 
                 }
                 item(key = "elsewhere") {
                     Text(
-                        "Web searches, Reddit, workflows and OPML files are added on the web.",
+                        "Web searches, Mastodon, Lemmy, PeerTube and other fediverse sources, workflows and OPML files are added on the web.",
                         Modifier.padding(16.dp),
                         style = MaterialTheme.typography.bodySmall,
                         color = Ork.textMuted,
@@ -473,7 +474,7 @@ private fun FeedSourcesScreen(model: FeedsViewModel, onBack: () -> Unit, onAdd: 
     removing?.let { source ->
         ConfirmDialog(
             "Remove ${source.name}?",
-            "Its ${source.itemCount} entries go with it, with what anybody read or bookmarked of them. Everybody in the workspace reads the same sources.",
+            "Its ${source.itemCount} entries go with it, with what anybody read or bookmarked of them.",
             "Remove",
             onConfirm = { removing = null; model.delete(source) },
             onDismiss = { removing = null },
@@ -493,13 +494,7 @@ private fun SourceRow(source: FeedSource, onClick: () -> Unit) {
                 Text(source.name, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Tag(kindLabel(source.kind), Ork.textSecondary, Ork.surfaceHover)
             }
-            val what = when (source.kind) {
-                FeedSourceKind.RSS -> source.url
-                FeedSourceKind.WORKFLOW -> source.workflowName?.let { "Workflow $it" }
-                FeedSourceKind.SEARCH -> source.query?.let { "Search “$it”" + if (source.news) ", news only" else "" }
-                FeedSourceKind.REDDIT -> null
-            }
-            what?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Ork.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            Feeds.reads(source)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Ork.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             Text(
                 "${source.unreadCount} unread of ${source.itemCount} · ${Feeds.cadence(source)}",
                 style = MaterialTheme.typography.bodySmall,
@@ -511,12 +506,7 @@ private fun SourceRow(source: FeedSource, onClick: () -> Unit) {
     }
 }
 
-private fun kindLabel(kind: FeedSourceKind) = when (kind) {
-    FeedSourceKind.RSS -> "RSS"
-    FeedSourceKind.WORKFLOW -> "WORKFLOW"
-    FeedSourceKind.SEARCH -> "SEARCH"
-    FeedSourceKind.REDDIT -> "REDDIT"
-}
+private fun kindLabel(kind: FeedSourceKind) = if (kind == FeedSourceKind.OTHER) "SOURCE" else kind.name
 
 @Composable
 private fun EditSourceDialog(
@@ -533,8 +523,17 @@ private fun EditSourceDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Ork.surface,
-        title = { Text("Edit the source", style = MaterialTheme.typography.titleMedium) },
+        title = { Text(if (source.canEdit) "Edit the source" else source.name, style = MaterialTheme.typography.titleMedium) },
         text = {
+            if (!source.canEdit) {
+                Text(
+                    source.owner?.let { "$it shares this source with the workspace; only they can change it." }
+                        ?: "This source is shared with the workspace; only whoever added it can change it.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Ork.textSecondary,
+                )
+                return@AlertDialog
+            }
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 FieldLabel("Name")
                 OrkField(name, { name = it }, "Name")
@@ -553,6 +552,10 @@ private fun EditSourceDialog(
             }
         },
         confirmButton = {
+            if (!source.canEdit) {
+                TextButton(onDismiss) { Text("Close", color = Ork.accent) }
+                return@AlertDialog
+            }
             TextButton(
                 {
                     saving = true
@@ -562,7 +565,7 @@ private fun EditSourceDialog(
                 enabled = !saving && name.isNotBlank(),
             ) { Text(if (saving) "Saving…" else "Save", color = Ork.accent) }
         },
-        dismissButton = { TextButton(onDismiss) { Text("Cancel", color = Ork.textSecondary) } },
+        dismissButton = { if (source.canEdit) TextButton(onDismiss) { Text("Cancel", color = Ork.textSecondary) } },
     )
 }
 
@@ -600,7 +603,7 @@ private fun AddFeedScreen(model: FeedsViewModel, onBack: () -> Unit, onAdded: ()
                 enabled = adding.preview != null && !adding.saving,
             )
             Text(
-                "Web searches, Reddit, workflows and OPML files are added on the web.",
+                "Web searches, Mastodon, Lemmy, PeerTube and other fediverse sources, workflows and OPML files are added on the web.",
                 style = MaterialTheme.typography.bodySmall,
                 color = Ork.textMuted,
             )
@@ -671,14 +674,24 @@ private const val TO_TOP_ROWS = 3
  * web's, for the list and the open article alike.
  */
 @Composable
-internal fun BoxScope.ToTop(shown: Boolean, lift: Dp = 0.dp, gap: Dp = 16.dp, onClick: () -> Unit) {
-    AnimatedVisibility(shown, Modifier.align(Alignment.BottomEnd).padding(start = 16.dp, top = 16.dp, end = if (lift > 0.dp) 20.dp else 16.dp, bottom = gap + lift).navigationBarsPadding(), enter = fadeIn(), exit = fadeOut()) {
+internal fun BoxScope.ToTop(
+    shown: Boolean,
+    lift: Dp = 0.dp,
+    gap: Dp = 16.dp,
+    /** The other way: to the end, for a page whose news is at the bottom. */
+    down: Boolean = false,
+    /** False where something below it already stands clear of the navigation bar, as a composer does. */
+    insets: Boolean = true,
+    onClick: () -> Unit,
+) {
+    val label = if (down) "To the end" else "Back to top"
+    AnimatedVisibility(shown, Modifier.align(Alignment.BottomEnd).padding(start = 16.dp, top = 16.dp, end = if (lift > 0.dp) 20.dp else 16.dp, bottom = gap + lift).then(if (insets) Modifier.navigationBarsPadding() else Modifier), enter = fadeIn(), exit = fadeOut()) {
         Box(
             Modifier.size(44.dp).clip(CircleShape).background(Ork.surfaceRaised).border(1.dp, Ork.border, CircleShape)
-                .clickable(role = Role.Button, onClickLabel = "Back to top", onClick = onClick)
-                .semantics { contentDescription = "Back to top" },
+                .clickable(role = Role.Button, onClickLabel = label, onClick = onClick)
+                .semantics { contentDescription = label },
             contentAlignment = Alignment.Center,
-        ) { Icon(OrkIcons.ArrowUp, null, Modifier.size(18.dp), tint = Ork.textSecondary) }
+        ) { Icon(if (down) OrkIcons.ArrowDown else OrkIcons.ArrowUp, null, Modifier.size(18.dp), tint = Ork.textSecondary) }
     }
 }
 

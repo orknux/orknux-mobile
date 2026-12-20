@@ -1,10 +1,12 @@
 // The document editor the app runs in a WebView: the web's TipTap editor with the same schema - so nothing the web
 // writes is dropped when the phone saves - and a toolbar above the keyboard. The page talks to the app through
-// `window.OrknuxEditor` (ready, changed, openDocument, openLink) and is driven through `window.orknux`.
-import { Editor, Mark, Node, mergeAttributes } from '@tiptap/core';
+// `window.OrknuxEditor` (ready, changed, unreadable, openDocument, openLink) and is driven through `window.orknux`.
+import { Editor, Mark, Node, getSchema, mergeAttributes } from '@tiptap/core';
 import { NodeSelection } from '@tiptap/pm/state';
 import { StarterKit } from '@tiptap/starter-kit';
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
+import { TaskItem } from '@tiptap/extension-task-item';
+import { TaskList } from '@tiptap/extension-task-list';
 import { Color, TextStyle } from '@tiptap/extension-text-style';
 
 import undoIcon from './icons/undo.svg';
@@ -16,6 +18,7 @@ import strikeIcon from './icons/strikethrough.svg';
 import paletteIcon from './icons/palette.svg';
 import bulletIcon from './icons/list.svg';
 import orderedIcon from './icons/list-ordered.svg';
+import todoIcon from './icons/list-todo.svg';
 import linkIcon from './icons/link.svg';
 import tableIcon from './icons/table.svg';
 import ruleIcon from './icons/minus.svg';
@@ -150,6 +153,9 @@ const extensions = [
   TableRow,
   TableHeader,
   TableCell,
+  // The web's to-do list: a box before each item, ticked with a press; [ ] typed at the start of a line makes one.
+  TaskList,
+  TaskItem.configure({ nested: true, HTMLAttributes: { 'data-type': 'taskItem' } }),
   TextStyle,
   Color,
   Note,
@@ -157,6 +163,18 @@ const extensions = [
   DocumentLink,
   PageBreak,
 ];
+
+/** What the page can hold: a document with anything else in it - from a newer web - is not opened for writing. */
+const schema = getSchema(extensions);
+
+function readable(doc) {
+  try {
+    schema.nodeFromJSON(doc).check();
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 // -- Saving: the document as compared and merged, as the web does it ----------------------------------------------
 
@@ -271,6 +289,11 @@ window.orknux = {
   load(content, workspace) {
     workspaceId = workspace;
     const doc = parse(content);
+    // TipTap would open such a document empty, and a word typed into it would save over everything: it is not opened.
+    if (!readable(doc)) {
+      tell('unreadable');
+      return;
+    }
     if (editor === null) create(doc);
     else editor.commands.setContent(doc, { emitUpdate: false });
     tell('ready', current());
@@ -285,7 +308,12 @@ window.orknux = {
   current: () => current(),
   /** Puts somebody else's saved [content] on the page, where nothing was changed here. */
   show(content) {
-    show(normal(parse(content)));
+    const doc = parse(content);
+    if (!readable(doc)) {
+      tell('unreadable');
+      return null;
+    }
+    show(normal(doc));
     return current();
   },
   /** Merges what is on the page, written over [base], into [theirs], shows it and gives it back to be saved. */
@@ -394,8 +422,10 @@ button(bar, icon(paletteIcon), 'Text colour', () =>
 separator();
 button(bar, icon(bulletIcon), 'Bulleted list', () => chain().toggleBulletList().run(), () => editor.isActive('bulletList'));
 button(bar, icon(orderedIcon), 'Numbered list', () => chain().toggleOrderedList().run(), () => editor.isActive('orderedList'));
-const indent = button(bar, icon(INDENT), 'Indent', () => chain().sinkListItem('listItem').run());
-const outdent = button(bar, icon(OUTDENT), 'Outdent', () => chain().liftListItem('listItem').run());
+button(bar, icon(todoIcon), 'To-do list', () => chain().toggleTaskList().run(), () => editor.isActive('taskList'));
+const item = () => (editor.isActive('taskItem') ? 'taskItem' : 'listItem');
+const indent = button(bar, icon(INDENT), 'Indent', () => chain().sinkListItem(item()).run());
+const outdent = button(bar, icon(OUTDENT), 'Outdent', () => chain().liftListItem(item()).run());
 separator();
 button(bar, icon(linkIcon), 'Link', () => toggle('link', linkPanel), () => editor.isActive('link'));
 button(bar, icon(tableIcon), 'Table', () => toggle('table', tablePanel), () => editor.isActive('table'));
@@ -461,9 +491,9 @@ function refresh() {
   tools.forEach(({ one, isOn }) => one.classList.toggle('on', Boolean(isOn())));
   const named = STYLES.find(([, , on]) => on());
   style.querySelector('.label').textContent = named ? named[0] : editor.isActive('heading') ? `Heading ${editor.getAttributes('heading').level}` : 'Text';
-  const inList = editor.isActive('listItem');
-  indent.disabled = !inList || !editor.can().sinkListItem('listItem');
-  outdent.disabled = !inList || !editor.can().liftListItem('listItem');
+  const inList = editor.isActive('listItem') || editor.isActive('taskItem');
+  indent.disabled = !inList || !editor.can().sinkListItem(item());
+  outdent.disabled = !inList || !editor.can().liftListItem(item());
   undo.disabled = !editor.can().undo();
   redo.disabled = !editor.can().redo();
   const { selection } = editor.state;
@@ -484,6 +514,17 @@ function escapeHtml(text) {
 follow.addEventListener('pointerdown', (event) => event.preventDefault());
 // Below the last line is still the page: a tap there writes on at the end, as on paper.
 const paper = document.getElementById('paper');
+// A to-do box ticked while the words have no caret: TipTap focuses the editor inside the same change on Android, the
+// focus is a transaction of its own, and the tick is then refused as stale. Focused first, before its handler runs.
+paper.addEventListener(
+  'change',
+  (event) => {
+    if (editor !== null && event.target instanceof HTMLInputElement && event.target.type === 'checkbox' && !editor.view.hasFocus()) {
+      editor.view.dom.focus({ preventScroll: true });
+    }
+  },
+  true,
+);
 paper.addEventListener('click', (event) => {
   if (editor !== null && !editor.view.dom.contains(event.target)) editor.commands.focus('end');
 });

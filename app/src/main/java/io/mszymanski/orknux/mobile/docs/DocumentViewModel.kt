@@ -31,7 +31,11 @@ data class DocumentState(
     val save: SaveState = SaveState.SAVED,
     /** Why the last save failed. */
     val saveError: String? = null,
+    /** It holds something the page cannot (from a newer web): not opened, so nothing typed here can save over it. */
+    val unreadable: Boolean = false,
 )
+
+const val UNREADABLE = "This document holds something this version of the app cannot show. Open it on the web, or update the app."
 
 /**
  * One document in the editor, saved as it is written: a moment after the last change, on leaving, and when the app
@@ -85,7 +89,16 @@ class DocumentViewModel(private val api: DocumentApi, private val id: String) : 
         _state.update { it.copy(save = SaveState.SAVED, saveError = null) }
     }
 
+    /** The page could not hold the document; it is never saved from here. */
+    fun unreadable() {
+        waiting?.cancel()
+        saved = null
+        latest = null
+        _state.update { it.copy(unreadable = true, save = SaveState.SAVED) }
+    }
+
     fun changed(content: String) {
+        if (_state.value.unreadable) return
         latest = content
         if (!unsaved) {
             if (!saving.isLocked) _state.update { it.copy(save = SaveState.SAVED) }

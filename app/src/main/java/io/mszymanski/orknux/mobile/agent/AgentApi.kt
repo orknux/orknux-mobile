@@ -1,5 +1,6 @@
 package io.mszymanski.orknux.mobile.agent
 
+import io.mszymanski.orknux.mobile.core.ServerFeatures
 import io.mszymanski.orknux.mobile.chat.Page
 import io.mszymanski.orknux.mobile.core.OrknuxClient
 import io.mszymanski.orknux.mobile.core.OrknuxJson
@@ -95,6 +96,8 @@ data class AgentSummary(
     val description: String? = null,
     val enabled: Boolean = true,
     val modelName: String? = null,
+    /** The kind of provider its model is on, for its face. From 1.7.0. */
+    val providerType: String? = null,
 )
 
 /** Everything the form changes; what the web form sends, every grant included. */
@@ -202,7 +205,7 @@ class AgentApi(private val client: OrknuxClient) {
     suspend fun agents(workspaceId: String): List<AgentSummary> = client.graphql(
         Page.serializer(AgentSummary.serializer()),
         "workspaceAgents",
-        "query (\$w: ID!) { workspaceAgents(workspaceId: \$w, page: 0, size: $AGENT_PAGE) { content { id name description enabled modelName } } }",
+        "query (\$w: ID!) { workspaceAgents(workspaceId: \$w, page: 0, size: $AGENT_PAGE) { content { id name description enabled modelName${if (ServerFeatures.v170(client)) " providerType" else ""} } } }",
         buildJsonObject { put("w", workspaceId) },
     ).content
 

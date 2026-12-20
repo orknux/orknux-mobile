@@ -59,6 +59,7 @@ dependencies {
     implementation(libs.serialization.json)
     implementation(libs.markdown.m3)
     implementation(libs.markdown.coil)
+    implementation(libs.markdown.code)
     implementation(libs.coil.compose)
     implementation(libs.coil.okhttp)
 

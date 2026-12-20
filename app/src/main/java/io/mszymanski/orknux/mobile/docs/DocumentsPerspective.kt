@@ -140,6 +140,7 @@ val DocumentsPerspective = Perspective(
     route = GRAPH,
     label = "Documents",
     icon = OrkIcons.File,
+    module = "design.documents",
     barLabel = "Docs",
 ) { context ->
     navigation(startDestination = LIST, route = GRAPH) {

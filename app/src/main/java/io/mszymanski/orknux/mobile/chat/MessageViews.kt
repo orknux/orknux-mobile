@@ -45,7 +45,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.SpanStyle
 import com.mikepenz.markdown.coil3.Coil3ImageTransformerImpl
+import com.mikepenz.markdown.compose.components.markdownComponents
+import com.mikepenz.markdown.compose.elements.MarkdownHighlightedCodeBlock
+import com.mikepenz.markdown.compose.elements.MarkdownHighlightedCodeFence
+import dev.snipme.highlights.Highlights
+import dev.snipme.highlights.model.SyntaxThemes
 import com.mikepenz.markdown.m3.Markdown
 import com.mikepenz.markdown.m3.markdownColor
 import com.mikepenz.markdown.m3.markdownTypography
@@ -62,7 +69,7 @@ import io.mszymanski.orknux.mobile.design.Tag
 
 /** Opens links in the phone's browser, and only web links: what a model writes is untrusted. */
 @Composable
-private fun rememberSafeUriHandler(): UriHandler {
+internal fun rememberSafeUriHandler(): UriHandler {
     val context = LocalContext.current
     return remember(context) {
         object : UriHandler {
@@ -79,11 +86,34 @@ private fun rememberSafeUriHandler(): UriHandler {
 
 /** What a model writes is rendered markdown, not text; see [MarkdownPrep] for what is taken out first. */
 @Composable
-fun MarkdownText(markdown: String, base: String, modifier: Modifier = Modifier) {
+fun MarkdownText(
+    markdown: String,
+    base: String,
+    modifier: Modifier = Modifier,
+    /** The workspace whose issue `#12` means, and where tapping one goes; null leaves `#12` as text. */
+    workspace: String? = null,
+    onIssue: ((Int) -> Unit)? = null,
+    /** Names `@` marks as mentions, as an issue's thread marks them. */
+    mentions: List<String> = emptyList(),
+) {
     val body = TextStyle(fontFamily = GeistSans, fontSize = 15.sp, lineHeight = 23.sp, color = Ork.textBody)
     val code = TextStyle(fontFamily = JetBrainsMono, fontSize = 13.sp, lineHeight = 19.sp, color = Ork.textBody)
-    val prepared = remember(markdown, base) { MarkdownPrep.prepare(markdown, base) }
-    CompositionLocalProvider(LocalUriHandler provides rememberSafeUriHandler()) {
+    val prepared = remember(markdown, base, workspace, mentions) { MarkdownPrep.prepare(markdown, base, workspace, mentions) }
+    // Code coloured by its language, as the web's highlight.js does; the app is dark only.
+    val highlights = remember { Highlights.Builder().theme(SyntaxThemes.atom(darkMode = true)) }
+    val web = rememberSafeUriHandler()
+    val links = remember(web, base, workspace, onIssue) {
+        if (workspace == null || onIssue == null) web
+        else object : UriHandler {
+            private val own = "${base.trimEnd('/')}/workspace/$workspace/issues/"
+            override fun openUri(uri: String) {
+                // An issue of this workspace opens here, as a tap on it in the list does; anything else goes to the browser.
+                val number = uri.removePrefix(own).takeIf { uri.startsWith(own) }?.toIntOrNull()
+                if (number != null) onIssue(number) else web.openUri(uri)
+            }
+        }
+    }
+    CompositionLocalProvider(LocalUriHandler provides links) {
         Markdown(
             prepared,
             modifier = modifier,
@@ -109,9 +139,15 @@ fun MarkdownText(markdown: String, base: String, modifier: Modifier = Modifier) 
                 code = code,
                 inlineCode = code,
                 quote = body.copy(color = Ork.textSecondary),
+                // The web's links: the accent colour, which is also how an issue's @mentions and #12 are told from prose.
+                textLink = TextLinkStyles(style = SpanStyle(color = Ork.accent)),
             ),
             padding = markdownPadding(block = 6.dp, list = 4.dp),
             imageTransformer = Coil3ImageTransformerImpl,
+            components = markdownComponents(
+                codeBlock = { MarkdownHighlightedCodeBlock(it.content, it.node, it.typography.code, highlights, showHeader = false) },
+                codeFence = { MarkdownHighlightedCodeFence(it.content, it.node, it.typography.code, highlights, showHeader = false) },
+            ),
         )
     }
 }

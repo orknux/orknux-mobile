@@ -101,6 +101,7 @@ val SheetsPerspective = Perspective(
     route = GRAPH,
     label = "Sheets",
     icon = OrkIcons.Sheet,
+    module = "design.sheets",
 ) { context ->
     navigation(startDestination = LIST, route = GRAPH) {
         composable(LIST) { entry ->

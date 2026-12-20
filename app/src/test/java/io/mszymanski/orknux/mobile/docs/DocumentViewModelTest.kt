@@ -104,4 +104,25 @@ class DocumentViewModelTest {
             assertEquals(true, model.unsaved)
         }
     }
+
+    @Test
+    fun aDocumentThePageCannotHoldIsNeverSaved() = runTest {
+        MockWebServer().use { server ->
+            server.start()
+            server.enqueue(answer("document", document(3, "with a newer web's list")))
+            val model = DocumentViewModel(DocumentApi(OrknuxClient(server.url("/").toString().trimEnd('/'), null, okhttp3.CookieJar.NO_COOKIES)), "5")
+            model.load()
+            waitFor { model.state.value.document != null }
+            model.unreadable()
+            model.changed("an empty page")
+            var done: Boolean? = null
+            model.saveNow { done = it }
+            waitFor { done != null }
+            assertEquals(true, model.state.value.unreadable)
+            assertEquals(false, model.unsaved)
+            assertEquals(SaveState.SAVED, model.state.value.save)
+            // Only the read: nothing was sent to be saved.
+            assertEquals(1, server.requestCount)
+        }
+    }
 }

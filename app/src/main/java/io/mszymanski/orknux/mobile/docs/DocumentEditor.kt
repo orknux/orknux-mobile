@@ -124,6 +124,7 @@ internal fun DocumentEditorScreen(client: OrknuxClient, id: String, onOpen: (Str
                 TextButton(model::load) { Text("Try again", color = Ork.accent) }
             }
             shown == null -> Centred("Loading…")
+            state.unreadable -> Box(Modifier.padding(16.dp)) { Banner(UNREADABLE) }
             else -> EditorPage(client, shown, model, onOpen)
         }
     }
@@ -169,6 +170,7 @@ private fun EditorPage(client: OrknuxClient, document: DesignDocument, model: Do
                         @JavascriptInterface fun loaded() = main.post { pageLoaded = true }
                         @JavascriptInterface fun ready(content: String) = main.post { model.ready(content) }
                         @JavascriptInterface fun changed(content: String) = main.post { model.changed(content) }
+                        @JavascriptInterface fun unreadable() = main.post { model.unreadable() }
                         @JavascriptInterface fun openDocument(id: String) = main.post { onOpen(id) }
                         @JavascriptInterface fun openLink(href: String) = main.post { openLink(ctx, href) }
                         @JavascriptInterface fun wantsKeyboard() = main.post { keyboard(this@apply) }

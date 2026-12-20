@@ -15,6 +15,8 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.nullable
+import io.mszymanski.orknux.mobile.core.ServerFeatures
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -29,6 +31,12 @@ private const val WORKSPACE_FIELDS =
 
 /** The chat's half of the server's API; what the web client's `api/chat.ts` holds. */
 class ChatApi(private val client: OrknuxClient) {
+
+    /** A 1.7.0 server also says which model answers and what serves it. */
+    private suspend fun sessionFields() = if (ServerFeatures.v170(client)) "$SESSION_FIELDS modelId providerType" else SESSION_FIELDS
+
+    /** Whether the server can put a chat on a model alone, and draw providers' marks: 1.7.0. */
+    suspend fun modelsChattable(): Boolean = ServerFeatures.v170(client)
 
     suspend fun workspaces(): List<Workspace> = client.graphql(
         Page.serializer(Workspace.serializer()),
@@ -46,20 +54,20 @@ class ChatApi(private val client: OrknuxClient) {
     suspend fun agents(workspaceId: String): List<Agent> = client.graphql(
         Page.serializer(Agent.serializer()),
         "workspaceAgents",
-        "query (\$w: ID!) { workspaceAgents(workspaceId: \$w, page: 0, size: 100, order: \"NAME\", ascending: true) { content { id name enabled modelId skillCatalogs hiddenSkills } } }",
+        "query (\$w: ID!) { workspaceAgents(workspaceId: \$w, page: 0, size: 100, order: \"NAME\", ascending: true) { content { id name enabled modelId skillCatalogs hiddenSkills${if (ServerFeatures.v170(client)) " providerType" else ""} } } }",
         buildJsonObject { put("w", workspaceId) },
     ).content
 
     suspend fun sessions(workspaceId: String): List<ChatSession> = client.graphql(
         ListSerializer(ChatSession.serializer()),
         "chatSessions",
-        "query (\$w: ID!) { chatSessions(workspaceId: \$w) { $SESSION_FIELDS } }",
+        "query (\$w: ID!) { chatSessions(workspaceId: \$w) { ${sessionFields()} } }",
         buildJsonObject { put("w", workspaceId) },
     )
 
     suspend fun session(id: String): ChatSession? {
         val data = client.graphqlData(
-            "query (\$id: ID!) { chatSession(id: \$id) { $SESSION_FIELDS } }",
+            "query (\$id: ID!) { chatSession(id: \$id) { ${sessionFields()} } }",
             buildJsonObject { put("id", id) },
         )
         val found = data["chatSession"]
@@ -81,14 +89,22 @@ class ChatApi(private val client: OrknuxClient) {
     )
 
     /** Left without an agent, the server opens it on whichever this person last talked to. */
-    suspend fun start(workspaceId: String, agentId: String?): ChatSession = client.graphql(
+    /**
+     * A new chat: on [agentId], or on [modelId] alone (a 1.7.0 server, which ignores the model beside an agent), or on
+     * whichever the server picks. Given [llmSessionId], one that carries on that session, as a task's Continue in chat does.
+     */
+    suspend fun start(workspaceId: String, agentId: String?, title: String? = null, llmSessionId: String? = null, modelId: String? = null): ChatSession = client.graphql(
         ChatSession.serializer(),
         "startChat",
-        "mutation (\$input: StartChatInput!) { startChat(input: \$input) { $SESSION_FIELDS } }",
+        "mutation (\$input: StartChatInput!) { startChat(input: \$input) { ${sessionFields()} } }",
         buildJsonObject {
             putJsonObject("input") {
                 put("workspaceId", workspaceId)
                 if (agentId != null) put("agentId", agentId)
+                if (title != null) put("title", title)
+                if (llmSessionId != null) put("llmSessionId", llmSessionId)
+                // Only where one is named: a server older than it refuses the field.
+                if (modelId != null && agentId == null) put("modelId", modelId)
             }
         },
     )
@@ -97,7 +113,7 @@ class ChatApi(private val client: OrknuxClient) {
         client.graphql(
             ChatSession.serializer(),
             mutation,
-            "mutation ($declared) { $mutation($arguments) { $SESSION_FIELDS } }",
+            "mutation ($declared) { $mutation($arguments) { ${sessionFields()} } }",
             vars,
         )
 
@@ -135,6 +151,31 @@ class ChatApi(private val client: OrknuxClient) {
     suspend fun chooseAgent(id: String, agentId: String) = changeSession(
         "chooseChatAgent", "id: \$id, agentId: \$a", "\$id: ID!, \$a: ID!",
         buildJsonObject { put("id", id); put("a", agentId) },
+    )
+
+    /** The chat on [modelId] alone: no agent, so no tools, skills, memory or instructions. A 1.7.0 server. */
+    suspend fun chooseModel(id: String, modelId: String) = changeSession(
+        "chooseChatModel", "id: \$id, modelId: \$m", "\$id: ID!, \$m: ID!",
+        buildJsonObject { put("id", id); put("m", modelId) },
+    )
+
+    /** Why the last question has no answer, where a turn failed on it; null where nothing did, or the server cannot say (before 1.7.0). */
+    suspend fun failure(id: String): ChatFailure? {
+        if (!ServerFeatures.v170(client)) return null
+        return client.graphql(
+            ChatFailure.serializer().nullable,
+            "chatFailure",
+            "query (\$id: ID!) { chatFailure(id: \$id) { reason at } }",
+            buildJsonObject { put("id", id) },
+        )
+    }
+
+    /** A finished goal put away, so the chat shows none until a new one is set. A 1.7.0 server. */
+    suspend fun dismissGoal(chatId: String): Boolean = client.graphql(
+        Boolean.serializer(),
+        "dismissChatGoal",
+        "mutation (\$c: ID!) { dismissChatGoal(chatId: \$c) }",
+        buildJsonObject { put("c", chatId) },
     )
 
     suspend fun markRead(id: String) {
@@ -277,7 +318,7 @@ class ChatApi(private val client: OrknuxClient) {
     suspend fun chatModels(workspaceId: String): List<ModelName> = client.graphql(
         kotlinx.serialization.builtins.ListSerializer(ModelName.serializer()),
         "models",
-        "query (\$w: ID!) { models(workspaceId: \$w) { id name kind } }",
+        "query (\$w: ID!) { models(workspaceId: \$w) { id name kind${if (ServerFeatures.v170(client)) " providerType providerName" else ""} } }",
         buildJsonObject { put("w", workspaceId) },
     ).filter { it.kind == "CHAT" }
 
@@ -316,4 +357,8 @@ private data class PluginCatalogRow(val name: String = "", val plugin: String? =
 private const val GOAL_FIELDS = "id goal condition iteration maxIterations status lastFeedback reviewerModelId"
 
 @Serializable
-data class ModelName(val id: String, val name: String = "", val kind: String = "CHAT")
+data class ModelName(val id: String, val name: String = "", val kind: String = "CHAT", val providerType: String? = null, val providerName: String? = null)
+
+/** Why a chat's last question has no answer: a provider's rate limit, say. */
+@Serializable
+data class ChatFailure(val reason: String = "", val at: String = "")

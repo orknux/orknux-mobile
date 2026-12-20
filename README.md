@@ -8,6 +8,10 @@ perspectives (Flow, Design, Explore, Workspace) will join it.
   <img src="docs/screens/3-chat.png" width="200" alt="A conversation">
   <img src="docs/screens/5-plan.png" width="200" alt="A plan to approve">
   <img src="docs/screens/4-voice.png" width="200" alt="Voice mode">
+  <img src="docs/screens/22-channel.png" width="200" alt="A channel with people and agents">
+  <img src="docs/screens/17-issue.png" width="200" alt="An issue">
+  <img src="docs/screens/18-board.png" width="200" alt="An issue board">
+  <img src="docs/screens/20-task.png" width="200" alt="A task and what it did">
   <img src="docs/screens/10-feeds.png" width="200" alt="Feeds">
   <img src="docs/screens/11-article.png" width="200" alt="A feed entry with its summary">
   <img src="docs/screens/13-document.png" width="200" alt="A document in the editor">
