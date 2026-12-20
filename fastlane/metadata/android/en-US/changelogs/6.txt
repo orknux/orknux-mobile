@@ -1,0 +1,6 @@
+• Channels: talk with people and agents together, live, with reactions and @ to name somebody.
+• Issues and issue boards: read, comment, change status and move cards.
+• Tasks: what each one did, what it cost, and Continue in chat.
+• Notifications about issues and tasks open in the app.
+• Orknux 1.7: chat with a model directly, see why a chat failed, provider logos.
+• To-do lists in documents, fediverse feeds, and coloured code.

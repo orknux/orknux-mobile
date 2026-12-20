@@ -114,7 +114,7 @@ def feature():
 
 
 # The store's order: what the app is for first. 1-connect and 6-options say little to somebody deciding.
-SCREENS = ["2-chats", "3-chat", "5-plan", "4-voice", "10-feeds", "11-article", "13-document", "15-sheet", "7-agents", "8-agent", "9-tools"]
+SCREENS = ["2-chats", "3-chat", "5-plan", "4-voice", "22-channel", "17-issue", "20-task", "10-feeds", "11-article", "13-document", "15-sheet", "7-agents", "8-agent", "9-tools"]
 
 
 def screenshots():

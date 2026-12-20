@@ -5,6 +5,25 @@ What changed in each release, one line per change.
 Written for the person deciding whether to upgrade: the change and the one thing
 worth knowing about it. Not a list of commits, which git already keeps.
 
+## 0.1.5
+
+### ✨ Added
+- Channels, beside your chats: conversations with several people and agents, and direct ones with one person. They update live, showing who is reading or answering (with Stop), reactions, who has seen what, and @ to name somebody. Members, renaming, leaving and deleting are in one sheet.
+- Issues: a workspace's issues to search and filter by status, each with its description, comments, tasks, linked issues and links. Change the status, type, assignee and labels, and comment with @ to mention someone and #12 to link an issue.
+- Issue boards: a column per status, swiped between, cards moved with a long press, new issues added straight into a column, and boards made from a query that is checked as you type it.
+- Tasks: what each one is doing and what it did, newest first with a button to the end, what it cost, its question when it waits for you, and Continue in chat once it is done.
+- A notification about an issue or a task opens it in the app instead of the browser.
+- From an Orknux 1.7 server: chat with one of the workspace's models directly, without an agent; see why a chat got no answer and ask again; dismiss a finished goal; and agents and models show their provider's logo.
+- To-do lists in documents.
+- Feeds from the fediverse, beside RSS.
+
+### 🔧 Changed
+- Code in chats, issues and tasks is coloured, and links are drawn in the accent colour.
+- A document the app cannot edit safely opens read-only rather than risk losing part of it.
+- Feed sources shared with the workspace are read-only.
+- Pictures marked sensitive stay hidden until you tap them.
+- Parts of Orknux an administrator has switched off are left out of the app.
+
 ## 0.1.4
 
 ### ✨ Added
