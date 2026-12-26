@@ -69,7 +69,7 @@ private const val MOST_PAUSE_MS = 30_000f
 private val THINKING_PITCHES = listOf(240 to "Low", 340 to "Medium", 480 to "High", 650 to "Higher")
 
 @Composable
-fun OptionsScreen(session: AppSession, onBack: () -> Unit) {
+fun OptionsScreen(session: AppSession, preferences: io.mszymanski.orknux.mobile.prefs.PreferencesViewModel?, onBack: () -> Unit) {
     val context = LocalContext.current
     var engine by remember { mutableStateOf(session.speechEngine) }
     var listening by remember { mutableStateOf(session.listenEngine) }
@@ -81,7 +81,7 @@ fun OptionsScreen(session: AppSession, onBack: () -> Unit) {
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().background(Ork.surface).padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             OrkIconButton(OrkIcons.ArrowLeft, "Back", onBack)
-            Text("Options", style = MaterialTheme.typography.titleMedium)
+            Text("Preferences", style = MaterialTheme.typography.titleMedium)
         }
         HorizontalDivider(color = Ork.border)
         Column(
@@ -90,18 +90,10 @@ fun OptionsScreen(session: AppSession, onBack: () -> Unit) {
         ) {
             val shape = RoundedCornerShape(Ork.radius8)
             val server = session.client.collectAsState().value?.base ?: session.lastServer
-            if (server != null) {
-                SectionLabel("Server")
-                // Selectable, so the address can be copied to sign in on another phone.
-                SelectionContainer {
-                    Text(
-                        server,
-                        Modifier.fillMaxWidth().clip(shape).background(Ork.surface).border(1.dp, Ork.border, shape).padding(14.dp),
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
-                }
-            }
-            SectionLabel("Notifications", Modifier.padding(top = if (server != null) 10.dp else 0.dp))
+            // What the account keeps, on the server; then what this phone keeps for itself.
+            io.mszymanski.orknux.mobile.prefs.AccountSections(server, preferences)
+            Text("On this phone", Modifier.padding(top = 18.dp), style = MaterialTheme.typography.titleMedium)
+            SectionLabel("Notifications")
             NotificationsRow(session, shape)
             SectionLabel("Speech to text", Modifier.padding(top = 10.dp))
             Column(Modifier.fillMaxWidth().clip(shape).background(Ork.surface).border(1.dp, Ork.border, shape).selectableGroup()) {

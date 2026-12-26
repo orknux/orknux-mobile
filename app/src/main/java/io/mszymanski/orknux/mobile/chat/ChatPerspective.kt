@@ -41,7 +41,7 @@ val ChatPerspective = Perspective(
             val api = remember(context.client) { ChatApi(context.client) }
             val model: ChatListViewModel = viewModel(
                 factory = viewModelFactory {
-                    initializer { ChatListViewModel(api, { context.session.lastWorkspace }) { context.session.lastWorkspace = it } }
+                    initializer { ChatListViewModel(api, io.mszymanski.orknux.mobile.notify.BellApi(context.client), { context.session.lastWorkspace }) { context.session.lastWorkspace = it } }
                 },
             )
             val groupApi = remember(context.client) { GroupApi(context.client) }
@@ -63,6 +63,7 @@ val ChatPerspective = Perspective(
                 groups = groups,
                 me = me,
                 onOpenGroup = { context.navController.navigate(groupRoute(it.id)) },
+                onRoute = { route -> runCatching { context.navController.navigate(route) }.isSuccess },
             )
         }
         composable(GROUP, listOf(navArgument("group") { type = NavType.StringType })) { entry ->
@@ -71,7 +72,7 @@ val ChatPerspective = Perspective(
             val model: GroupViewModel = viewModel(
                 factory = viewModelFactory { initializer { GroupViewModel(api, id) { context.session.user(context.client).username } } },
             )
-            GroupScreen(model, base = context.client.base, onBack = { context.navController.popBackStack() })
+            GroupScreen(model, context.client, listenOf = { context.session.listenEngine }, onBack = { context.navController.popBackStack() })
         }
         composable(
             "chat/{workspace}/{chat}",

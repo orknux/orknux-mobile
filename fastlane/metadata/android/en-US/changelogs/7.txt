@@ -1,0 +1,7 @@
+• Channels on Orknux 1.8: threads, quotes, files, search and dictation.
+• A Notifications tab beside Chats, and "Answering…" in the chat list.
+• Issue projects, with changes shown among the comments.
+• Tasks: pause, progress, queue and a filter by agent.
+• Preferences, and the workspace's connections, MCP servers and boxes.
+• Tap a picture to see it full screen; Orknux links open in the app.
+• Fixed: agent notes showed as "Note · #null".

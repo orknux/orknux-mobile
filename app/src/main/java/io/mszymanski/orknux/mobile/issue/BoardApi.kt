@@ -16,6 +16,8 @@ data class IssueBoard(
     /** Written the way Jira's JQL is; blank is every issue. */
     val query: String = "",
     val createdBy: String = "",
+    /** The project it lives in, from server 1.8: its cards are that project's issues. */
+    val project: IssueProjectRef? = null,
 )
 
 @Serializable
@@ -60,17 +62,20 @@ private const val BOARD = "id workspaceId name query createdBy"
 
 /** Workspace -> Issues -> Boards on the web. Moving a card is [IssueApi.update] with a status. */
 class BoardApi(private val client: OrknuxClient) {
+    private suspend fun board() =
+        if (io.mszymanski.orknux.mobile.core.ServerFeatures.v170(client) && io.mszymanski.orknux.mobile.core.ServerFeatures.v180(client)) "$BOARD project { id key name color archived }" else BOARD
+
     suspend fun boards(workspaceId: String): List<IssueBoard> = client.graphql(
         ListSerializer(IssueBoard.serializer()),
         "issueBoards",
-        "query (\$w: ID!) { issueBoards(workspaceId: \$w) { $BOARD } }",
+        "query (\$w: ID!) { issueBoards(workspaceId: \$w) { ${board()} } }",
         buildJsonObject { put("w", workspaceId) },
     )
 
     suspend fun board(id: String): BoardDrawn = client.graphql(
         BoardDrawn.serializer(),
         "issueBoard",
-        "query (\$id: ID!) { issueBoard(id: \$id) { board { $BOARD } total cut " +
+        "query (\$id: ID!) { issueBoard(id: \$id) { board { ${board()} } total cut " +
             "columns { status label color closed total issues { id number title status type labels assignee assigneeKind updatedAt } } } }",
         buildJsonObject { put("id", id) },
     )
@@ -85,14 +90,14 @@ class BoardApi(private val client: OrknuxClient) {
     suspend fun create(workspaceId: String, name: String, query: String): IssueBoard = client.graphql(
         IssueBoard.serializer(),
         "createIssueBoard",
-        "mutation (\$w: ID!, \$n: String!, \$q: String!) { createIssueBoard(workspaceId: \$w, name: \$n, query: \$q) { $BOARD } }",
+        "mutation (\$w: ID!, \$n: String!, \$q: String!) { createIssueBoard(workspaceId: \$w, name: \$n, query: \$q) { ${board()} } }",
         buildJsonObject { put("w", workspaceId); put("n", name); put("q", query) },
     )
 
     suspend fun update(id: String, name: String, query: String): IssueBoard = client.graphql(
         IssueBoard.serializer(),
         "updateIssueBoard",
-        "mutation (\$id: ID!, \$n: String!, \$q: String!) { updateIssueBoard(id: \$id, name: \$n, query: \$q) { $BOARD } }",
+        "mutation (\$id: ID!, \$n: String!, \$q: String!) { updateIssueBoard(id: \$id, name: \$n, query: \$q) { ${board()} } }",
         buildJsonObject { put("id", id); put("n", name); put("q", query) },
     )
 
@@ -121,11 +126,14 @@ object Boards {
         else -> check.message ?: "It does not read."
     }
 
-    /** The line over the columns. */
-    fun total(drawn: BoardDrawn): String = when {
-        drawn.cut -> "Showing the first ${drawn.columns.sumOf { it.issues.size }} of ${drawn.total} - narrow the query."
-        drawn.total == 1 -> "1 issue"
-        else -> "${drawn.total} issues"
+    /** The line over the columns, after the project the board lives in where the server has projects. */
+    fun total(drawn: BoardDrawn): String {
+        val count = when {
+            drawn.cut -> "Showing the first ${drawn.columns.sumOf { it.issues.size }} of ${drawn.total} - narrow the query."
+            drawn.total == 1 -> "1 issue"
+            else -> "${drawn.total} issues"
+        }
+        return drawn.board.project?.let { "${it.key} · $count" } ?: count
     }
 
     /** [drawn] with [card] taken from its column and put at the top of the one for [status], as the server will. */

@@ -24,7 +24,7 @@ object MarkdownPrep {
      * [markdown] made drawable; given the [workspace] an issue belongs to, `#12` becomes a link to issue 12 of it,
      * as the web makes it. Without one it stays as written: `#1` in a chat about HTTP is not an issue.
      */
-    fun prepare(markdown: String, base: String, workspace: String? = null, mentions: List<String> = emptyList()): String {
+    fun prepare(markdown: String, base: String, workspace: String? = null, mentions: List<String> = emptyList(), mine: String? = null): String {
         val named = mentionPattern(mentions)
         val host = base.toHttpUrl().host
         var fenced = false
@@ -46,7 +46,7 @@ object MarkdownPrep {
                         }
                     }
                     .replace(LINK) { found -> "[${found.groupValues[1]}]($base${found.groupValues[2]})" }
-                    .let { prose -> if (workspace == null && named == null) prose else marked(prose, base, workspace, named) }
+                    .let { prose -> if (workspace == null && named == null) prose else marked(prose, base, workspace, named, mine) }
             }
         }
     }
@@ -62,24 +62,26 @@ object MarkdownPrep {
         return Regex("""(^|[^\w@])@(${usable.joinToString("|") { Regex.escape(it) }})(?![\w-])""", RegexOption.IGNORE_CASE)
     }
 
-    private fun marked(line: String, base: String, workspace: String?, named: Regex?): String {
+    private fun marked(line: String, base: String, workspace: String?, named: Regex?, mine: String?): String {
         if ('#' !in line && '@' !in line) return line
         val out = StringBuilder()
         var at = 0
         // Only between code spans and outside links that are already there.
         for (code in INLINE_CODE.findAll(line)) {
-            out.append(linked(line.substring(at, code.range.first), base, workspace, named)).append(code.value)
+            out.append(linked(line.substring(at, code.range.first), base, workspace, named, mine)).append(code.value)
             at = code.range.last + 1
         }
-        return out.append(linked(line.substring(at), base, workspace, named)).toString()
+        return out.append(linked(line.substring(at), base, workspace, named, mine)).toString()
     }
 
-    private fun linked(prose: String, base: String, workspace: String?, named: Regex?): String {
+    private fun linked(prose: String, base: String, workspace: String?, named: Regex?, mine: String?): String {
         if ("](" in prose) return prose
         val mentioned = named?.let { pattern ->
             prose.replace(pattern) { found ->
                 val name = found.groupValues[2]
-                "${found.groupValues[1]}[@$name]($MENTION${java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20")})"
+                val mark = "[@$name]($MENTION${java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20")})"
+                // The reader's own name more strongly, as the web sets it apart.
+                "${found.groupValues[1]}${if (mine != null && name.equals(mine, ignoreCase = true)) "**$mark**" else mark}"
             }
         } ?: prose
         if (workspace == null) return mentioned

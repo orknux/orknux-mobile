@@ -1,5 +1,6 @@
 package io.mszymanski.orknux.mobile.chat
 
+import io.mszymanski.orknux.mobile.design.Unread
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.mszymanski.orknux.mobile.core.ApiException
@@ -79,6 +80,9 @@ data class ConversationState(
     val goal: ChatGoal? = null,
     /** The workspace's chat models, for `/goal … reviewer <model>`. */
     val goalModels: List<ModelName> = emptyList(),
+    /** The first answer unread when the chat was opened, by its place in [lines], and how many were: kept for the visit. */
+    val unreadFrom: Int? = null,
+    val unreadCount: Int = 0,
 ) {
     /** The server's commands and `/goal`, which is the chat's own: it acts on this chat, not the workspace. */
     val allCommands: List<ChatCommand> get() = commands + GoalCommand
@@ -145,6 +149,9 @@ class ConversationViewModel(
     private var goalJob: Job? = null
     /** Made by opening this screen, so it is ours to take away if nothing is ever said in it. */
     private var madeHere = false
+
+    /** Where the unread answers began is read once, from the count the server had before this visit read them. */
+    private var unreadDecided = false
     /** The commands run here and what they answered, which no reload brings back. */
     private val commandLines = mutableListOf<ChatMessage>()
     private val reader = TurnReader(follow = { onFrame -> api.follow(id!!, onFrame = onFrame) })
@@ -237,8 +244,14 @@ class ConversationViewModel(
         try {
             val session = api.session(chat)
             val lines = withCommands(api.messages(chat))
+            val decided = !unreadDecided && session != null
+            if (decided) unreadDecided = true
+            val unread = session?.unreadCount ?: 0
+            val firstUnread = if (decided) Unread.firstOf(lines, unread) { it.isAnswer && !it.local } else null
             _state.update {
                 it.copy(
+                    unreadFrom = if (decided) firstUnread else it.unreadFrom,
+                    unreadCount = if (decided && firstUnread != null) unread.coerceAtMost(lines.count { line -> line.isAnswer && !line.local }) else it.unreadCount,
                     chat = session ?: it.chat,
                     // A turn being drawn already holds what it says; the follow's `kept` trims this.
                     lines = if (it.live == null) lines else it.lines,

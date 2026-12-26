@@ -216,7 +216,7 @@ private fun Board(
                     if (column.issues.isEmpty()) {
                         item(key = "none") { Text("Nothing here.", Modifier.padding(4.dp), style = MaterialTheme.typography.bodySmall, color = Ork.textMuted) }
                     }
-                    items(column.issues, key = { it.id }) { card -> Card(card, { onIssue(card.number) }, { onMove(card) }) }
+                    items(column.issues, key = { it.id }) { card -> Card(card, drawn.board.project?.key, { onIssue(card.number) }, { onMove(card) }) }
                     if (column.total > column.issues.size) {
                         item(key = "more") {
                             Text("${column.total - column.issues.size} more not drawn.", Modifier.padding(4.dp), style = MaterialTheme.typography.bodySmall, color = Ork.textMuted)
@@ -232,7 +232,7 @@ private fun BoardColumn.status() = IssueStatus(key = status, label = label, colo
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
-private fun Card(card: IssueCard, onOpen: () -> Unit, onMove: () -> Unit) {
+private fun Card(card: IssueCard, key: String?, onOpen: () -> Unit, onMove: () -> Unit) {
     val shape = RoundedCornerShape(Ork.radius8)
     Row(
         Modifier.fillMaxWidth().clip(shape).background(Ork.surfaceRaised).border(1.dp, Ork.border, shape)
@@ -243,7 +243,7 @@ private fun Card(card: IssueCard, onOpen: () -> Unit, onMove: () -> Unit) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(card.title, style = MaterialTheme.typography.titleSmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
             Text(
-                listOfNotNull("#${card.number}", card.type, card.assignee, Feeds.shortAge(card.updatedAt).takeIf { it.isNotEmpty() }).joinToString(" · "),
+                listOfNotNull(listOfNotNull(key, "#${card.number}").joinToString(" "), card.type, card.assignee, Feeds.shortAge(card.updatedAt).takeIf { it.isNotEmpty() }).joinToString(" · "),
                 style = MonoLabel,
                 color = Ork.textMuted,
             )

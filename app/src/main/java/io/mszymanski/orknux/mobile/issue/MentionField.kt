@@ -99,7 +99,7 @@ internal fun MentionField(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        if (one.kind != "USER") ProviderMark(one.providerType, size = 13.dp)
+                        if (one.kind != "USER" && one.kind != "GROUP") ProviderMark(one.providerType, size = 13.dp)
                         Text("@${one.name}", style = MaterialTheme.typography.labelLarge, color = Ork.textPrimary)
                         Text(Issues.assigneeHint(one), style = MaterialTheme.typography.labelSmall, color = Ork.textMuted)
                     }

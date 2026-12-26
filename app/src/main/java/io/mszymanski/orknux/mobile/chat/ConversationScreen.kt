@@ -1,5 +1,6 @@
 package io.mszymanski.orknux.mobile.chat
 
+import io.mszymanski.orknux.mobile.design.showUnreadFromTop
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.pm.PackageManager
@@ -130,6 +131,7 @@ private sealed interface TranscriptRow {
     data class Actions(override val key: String, val message: ChatMessage, val last: Boolean) : TranscriptRow
     data class Replies(override val key: String, val replies: List<String>) : TranscriptRow
     data class Question(override val key: String, val request: InteractionRequest) : TranscriptRow
+    data class Unread(override val key: String, val count: Int) : TranscriptRow
 }
 
 private fun rowsOf(state: ConversationState): List<TranscriptRow> {
@@ -137,6 +139,7 @@ private fun rowsOf(state: ConversationState): List<TranscriptRow> {
     val lastAnswer = state.lines.indexOfLast { it.isAnswer }
     val readAt = readLineIndex(state.lines, state.live)
     state.lines.forEachIndexed { index, message ->
+        if (index == state.unreadFrom && state.unreadCount > 0) rows += TranscriptRow.Unread("unread", state.unreadCount)
         // Nothing until then: "Queued" is for what is written into a turn already running.
         rows += TranscriptRow.Line("l$index", message, read = true.takeIf { index == readAt })
         if (message.isAnswer && message.content.isNotBlank()) {
@@ -501,10 +504,10 @@ fun ConversationScreen(
     }
 }
 
-private fun hasMicrophone(context: android.content.Context) =
+internal fun hasMicrophone(context: android.content.Context) =
     ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
-private fun displayName(context: android.content.Context, uri: Uri): String =
+internal fun displayName(context: android.content.Context, uri: Uri): String =
     context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
         if (cursor.moveToFirst()) cursor.getString(0) else null
     } ?: uri.lastPathSegment ?: "file"
@@ -664,6 +667,19 @@ private fun Transcript(
         arrivedBefore = arrived
         if (following) list.scrollToItem(0) else if (changed) somethingNew = true
     }
+    // Opened with answers unread: at the first of them, rather than at the end, once a visit.
+    val unreadAt = rows.indexOfFirst { it is TranscriptRow.Unread }.takeIf { it >= 0 }
+    var unreadShown by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(unreadAt != null) {
+        if (unreadAt != null && !unreadShown) {
+            unreadShown = true
+            following = false
+            list.showUnreadFromTop(unreadAt)
+            following = list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset <= AT_NEWEST_PX
+            // What loaded while the chat opened - a plan, a question - is part of what was unread, not news.
+            somethingNew = false
+        }
+    }
     Box(modifier.fillMaxWidth()) {
     LazyColumn(
         Modifier.fillMaxSize(),
@@ -715,6 +731,7 @@ private fun Transcript(
                         )
                     }
                 }
+                is TranscriptRow.Unread -> io.mszymanski.orknux.mobile.design.UnreadDivider(row.count)
                 is TranscriptRow.Question -> InteractionCard(row.request, base) { options, text -> onAnswer(row.request, options, text) }
             }
         }

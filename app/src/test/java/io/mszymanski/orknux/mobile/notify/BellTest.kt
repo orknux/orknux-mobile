@@ -72,4 +72,22 @@ class BellTest {
             assertTrue(server.takeRequest().body!!.utf8().contains("myNotifications(limit: \$n)"))
         }
     }
+
+    @Test
+    fun aNoteOpensItsChatOrChannel() {
+        val note = BellItem(id = "3", workspaceId = "w1", kind = "NOTE", actor = "Support responder", says = "Ready.", link = "/chat/42")
+        org.junit.Assert.assertEquals("chat/w1/42", Bell.route(note))
+        org.junit.Assert.assertEquals("group/7", Bell.linkRoute("w1", "/chat/group/7?message=4"))
+        org.junit.Assert.assertEquals("http://h/o/chat/42", Bell.address("http://h/o/", note))
+        org.junit.Assert.assertEquals("A note for you", Bell.title(note))
+        org.junit.Assert.assertEquals("Support responder: Ready.", Bell.text(note))
+        org.junit.Assert.assertTrue(Bell.fromChats(note))
+        org.junit.Assert.assertTrue(Bell.fromChats(BellItem(kind = "MENTIONED", link = "/chat/group/7")))
+        org.junit.Assert.assertFalse(Bell.fromChats(BellItem(kind = "COMMENT", issueNumber = 4)))
+        org.junit.Assert.assertNull(Bell.linkRoute("w1", "/workspace/w1/feeds"))
+        // A tapped notification may open them: the routes are among those an intent may carry.
+        org.junit.Assert.assertTrue(io.mszymanski.orknux.mobile.shell.Opening.allowed("chat/w1/42"))
+        org.junit.Assert.assertTrue(io.mszymanski.orknux.mobile.shell.Opening.allowed("group/7"))
+        org.junit.Assert.assertFalse(io.mszymanski.orknux.mobile.shell.Opening.allowed("options"))
+    }
 }

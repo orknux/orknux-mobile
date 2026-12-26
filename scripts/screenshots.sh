@@ -150,7 +150,7 @@ pause 2
 press ' Chats$' 2
 
 press ' alice$' 2
-press ' Options$' 2
+press ' Preferences$' 3
 $E shot "$OUT/6-options.png"
 
 ls "$OUT"

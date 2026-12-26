@@ -5,6 +5,31 @@ What changed in each release, one line per change.
 Written for the person deciding whether to upgrade: the change and the one thing
 worth knowing about it. Not a list of commits, which git already keeps.
 
+## 0.1.6
+
+### ✨ Added
+- Channels on an Orknux 1.8 server: threads, quoting a message, files and pictures, search, @all and @online, and the channel's own settings.
+- Dictate a message in a channel or a thread, with the same microphone as a chat.
+- A Notifications tab beside Chats and Channels lists notes and mentions, shows all or only the unread ones, and marks them read.
+- A chat that is being answered says "Answering…" in the list.
+- Issues sit in projects: each one is named by its project's key, as in "BIL #3", and you can filter by project or move an issue to another one. Boards show their project.
+- Status changes, labels, reassignments and project moves appear among an issue's comments, in the same words as the web.
+- Tasks on 1.8: pause and resume, how far along each one is, its place in the queue, and a filter by agent.
+- Preferences: your account, the server you are signed in to, your settings, access tokens, connected clients and Slack.
+- Integrations: add, test, edit and remove the workspace's connections, MCP servers and boxes.
+- Tap a picture in a message to see it full screen, zoomed with two fingers. Open passes it to another app.
+- An "N new messages" line marks where you stopped reading in a chat or channel.
+
+### 🔧 Changed
+- Links to Orknux pages in messages open in the app, not the browser.
+- A message that mentions you is highlighted.
+- A picture attached in a channel shows as a small preview before you send it.
+- Dictated words are joined into running text, rather than one line for each pause.
+
+### 🐛 Fixed
+- An agent's note showed as "Note · #null" and opened a broken web page. It now reads "A note for you" and opens its chat.
+- A channel with unread messages flickered for some seconds after it was opened.
+
 ## 0.1.5
 
 ### ✨ Added

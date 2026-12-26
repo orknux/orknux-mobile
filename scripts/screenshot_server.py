@@ -29,6 +29,9 @@ MORE_WORKSPACES = [{**WORKSPACE, "id": str(i + 2), "name": name} for i, name in 
      "Release train", "Security"][:max(1, int(os.environ.get("WORKSPACES", 2)) - 1)])]
 # A 1.7.0 server, unless SERVER_170=0 asks for one from before it, which refuses the fields 1.7.0 added.
 SINCE_170 = os.environ.get("SERVER_170", "1") != "0"
+# SERVER_180=0 makes it a 1.7 server: no threads, quotes, channel files, @all or search.
+SINCE_180 = os.environ.get("SERVER_180", "1") != "0"
+NEW_IN_180 = ["chatsAnswering", "repliesWakeAgents", "parentIndex", "searchGroupChatMessages", "issueProjects", "projectIds", "project {"]
 NEW_IN_170 = ["chatFailure", "providerType", "chooseChatModel", "dismissChatGoal", "spent {", "reactions {", "groupChatReads", "reactToGroupChatMessage"]
 # The workspace's models, each on a provider of an invented name; the kinds are the server's own.
 MODELS = [
@@ -317,6 +320,12 @@ def feed_answer(query, variables):
 
 # The bell, newest first. GET /ring adds one, so the phone's background check has news to find.
 BELL = [
+    {"id": "4", "workspaceId": "1", "issueNumber": None, "issueTitle": None, "taskId": None, "taskTitle": None, "kind": "MENTIONED",
+     "actor": "Ben Okafor", "says": "@alex can you take the changelog for Thursday's release?", "at": "2026-12-12T09:05:00Z", "unread": True,
+     "link": "/chat/group/1?message=4"},
+    {"id": "3", "workspaceId": "1", "issueNumber": None, "issueTitle": None, "taskId": None, "taskTitle": None, "kind": "NOTE",
+     "actor": "Support responder", "says": "The incident write-up is ready for you to read.", "at": "2026-12-12T08:30:00Z", "unread": True,
+     "link": "/chat/3"},
     {"id": "2", "workspaceId": "1", "issueNumber": 14, "issueTitle": "Refund export misses partial refunds", "taskId": None,
      "taskTitle": None, "kind": "ASSIGNED", "actor": "Ben Okafor", "says": None, "at": "2026-12-12T08:10:00Z", "unread": False},
     {"id": "1", "workspaceId": "1", "issueNumber": 9, "issueTitle": "Chargeback emails go to the old queue", "taskId": None,
@@ -517,12 +526,12 @@ def design_answer(query, variables):
 
 # Workspace -> Issues and AI -> Tasks: an invented tracker, and the agents' work on it.
 ISSUE_STATUSES = [
-    {"id": "1", "key": "OPEN", "label": "Open", "color": None, "position": 0, "initial": True, "closed": False, "inUse": 3},
+    {"id": "1", "key": "OPEN", "label": "Open", "color": None, "position": 0, "initial": True, "closed": False, "inUse": 5},
     {"id": "2", "key": "IN_PROGRESS", "label": "In progress", "color": None, "position": 1, "initial": False, "closed": False, "inUse": 2},
     {"id": "3", "key": "REVIEW", "label": "Review", "color": None, "position": 2, "initial": False, "closed": False, "inUse": 0},
     {"id": "4", "key": "CLOSED", "label": "Closed", "color": None, "position": 3, "initial": False, "closed": True, "inUse": 1},
 ]
-ISSUE_TYPES = [{"id": "1", "name": "Bug", "issues": 3}, {"id": "2", "name": "Feature", "issues": 1}]
+ISSUE_TYPES = [{"id": "1", "name": "Bug", "issues": 5}, {"id": "2", "name": "Feature", "issues": 1}]
 BEN = {"kind": "USER", "id": "2", "name": "Ben Okafor", "hint": "ben"}
 PAYOUTS = {"kind": "AGENT", "id": "1", "name": AGENT, "hint": "Flash", "providerType": "GEMINI"}
 
@@ -556,7 +565,9 @@ ISSUES = [
     _issue(13, "Status page incidents are cached for the rest of the day", "OPEN", 90, None, BEN, ["status-page", "p2"]),
     _issue(12, "November close is two days late", "OPEN", 140, "Feature", None, ["finance"]),
     _issue(11, "The handover summary repeats yesterday morning", "IN_PROGRESS", 200, "Bug", BEN, ["handover", "p3"]),
+    _issue(10, "Invoice PDFs still show the old VAT number", "OPEN", 320, "Bug", None, ["billing", "p2"]),
     _issue(9, "Chargeback emails go to the old queue", "CLOSED", 600, "Bug", BEN, ["chargebacks"]),
+    _issue(8, "Payout report rounds cents twice", "OPEN", 900, "Bug", PAYOUTS, ["billing", "p1"]),
 ]
 TASKS = [
     {"id": "31", "workspaceId": "1", "title": "Reconcile November payouts", "agentId": "1", "agentName": AGENT, "status": "WAITING", "sessionId": "731",
@@ -573,7 +584,23 @@ TASKS = [
      "spent": {"inputTokens": 182400, "outputTokens": 6100, "cachedInputTokens": 120000, "cost": "0.0412", "partlyUnpriced": False}, "createdBy": "alice", "createdAt": ago(45), "startedAt": ago(45), "finishedAt": None,
      "turnsSpent": 7, "turnsAllowed": 40, "workedSeconds": 610, "secondsAllowed": 7200, "waitingUntil": None,
      "prompt": "#14 Refund export misses partial refunds", "outcome": None, "endedBecause": None, "requests": [],
-     "messages": [{"id": "1", "saidBy": "alice", "body": "Only December matters for now.", "sentAt": ago(20), "readAt": ago(19)}]},
+     "messages": [{"id": "1", "saidBy": "alice", "body": "Only December matters for now.", "sentAt": ago(20), "readAt": ago(19)}],
+     # What a 1.8 server says of a task at work: its estimate, and the newest line of its session.
+     "progressPercent": 60, "progressNote": "Found the table; changing the export now.", "progressAt": ago(3), "expectedFinishAt": ago(-12),
+     "roundsThisTurn": 3, "lastStepAt": ago(2),
+     "lastActivity": {"at": ago(2), "kind": "TOOL", "actor": "read_file", "text": '{"path": "export/RefundExport.kt"}'}},
+    {"id": "32", "workspaceId": "1", "title": "Draft the December changelog", "agentId": "2", "agentName": "Release notes writer",
+     "status": "RUNNING", "issueId": None, "sessionId": None, "createdBy": "maya", "createdAt": ago(6), "startedAt": ago(6), "finishedAt": None,
+     "turnsSpent": 1, "turnsAllowed": 40, "workedSeconds": 40, "secondsAllowed": 7200, "waitingUntil": None,
+     "prompt": "Draft the December changelog from the merged pull requests.", "outcome": None, "endedBecause": None,
+     "requests": [], "messages": [],
+     "paused": {"kind": "AGENT_OFF", "reason": "Release notes writer is switched off.", "agentId": "2", "agentName": "Release notes writer",
+                "modelId": None, "modelName": None}},
+    {"id": "33", "workspaceId": "1", "title": "Summarise this week's support tickets", "agentId": "1", "agentName": AGENT,
+     "status": "QUEUED", "issueId": None, "sessionId": None, "createdBy": "alice", "createdAt": ago(1), "startedAt": None, "finishedAt": None,
+     "turnsSpent": 0, "turnsAllowed": 40, "workedSeconds": 0, "secondsAllowed": 7200, "waitingUntil": None,
+     "prompt": "Summarise this week's support tickets by theme.", "outcome": None, "endedBecause": None, "requests": [], "messages": [],
+     "queuedAt": ago(1), "queuedBecause": "Every agent turn this server allows is taken.", "queuePosition": 2},
     {"id": "29", "workspaceId": "1", "title": "Handover note for tonight", "agentId": "2", "agentName": "Release notes writer",
      "status": "DONE", "issueId": None, "sessionId": "729", "createdBy": "alice", "createdAt": ago(240), "startedAt": ago(240), "finishedAt": ago(232),
      "turnsSpent": 9, "turnsAllowed": 40, "workedSeconds": 480, "secondsAllowed": 7200, "waitingUntil": None,
@@ -618,7 +645,49 @@ LOGS = {
 }
 
 
+# Projects, from 1.8: what the issues and boards belong to; the key is drawn beside the number.
+PROJECTS = [
+    {"id": "1", "key": "SUP", "name": "Support desk", "description": "What customers run into", "color": "#4F7FC4", "archived": False},
+    {"id": "2", "key": "BIL", "name": "Billing", "description": "Invoices, refunds and payouts", "color": "#F59E0B", "archived": False},
+]
+
+
+def _ref(project):
+    return {k: project[k] for k in ("id", "key", "name", "color", "archived")}
+
+
+for _one in ISSUES if SINCE_180 else []:
+    _one["project"] = _ref(PROJECTS[1] if {"billing", "finance", "chargebacks"} & set(_one["labels"]) else PROJECTS[0])
+
+# What happened to each issue, by number, besides its opening and its comments.
+HISTORY = {
+    14: [
+        {"kind": "ASSIGNEE", "actor": "Maya Lind", "minutes": 400, "was": None, "became": "Payouts agent"},
+        {"kind": "STATUS", "actor": "Payouts agent", "minutes": 65, "was": "OPEN", "became": "IN_PROGRESS"},
+        {"kind": "LABEL", "actor": "Ben Okafor", "minutes": 60, "was": None, "became": "p1"},
+    ],
+}
+
+
+def _history(issue):
+    entries = [{"kind": "OPENED", "actor": issue["reporter"], "at": issue["createdAt"], "was": None, "became": None}]
+    for e in HISTORY.get(issue["number"], []):
+        entries.append({"kind": e["kind"], "actor": e["actor"], "at": e.get("at") or ago(e["minutes"]), "was": e["was"], "became": e["became"]})
+    for c in issue["comments"]:
+        entries.append({"kind": "COMMENT", "actor": c["author"], "at": c["createdAt"], "was": None, "became": None, "said": c["content"][:120], "commentId": c["id"]})
+    entries.sort(key=lambda e: e["at"])
+    return {"earlier": 0, "entries": [dict({"said": None, "edited": False, "commentId": None}, **e, id=str(n + 1)) for n, e in enumerate(entries)]}
+
+
+def _happened(issue, kind, was, became):
+    HISTORY.setdefault(issue["number"], []).append({"kind": kind, "actor": "alice", "at": ago(0), "was": was, "became": became})
+
+
 BOARDS = [
+    {"id": "1", "workspaceId": "1", "name": "Billing", "query": "labels = billing OR type = Bug ORDER BY updated DESC", "createdBy": "alice",
+     "projectId": "2", "project": _ref(PROJECTS[1])},
+    {"id": "2", "workspaceId": "1", "name": "Everything", "query": "", "createdBy": "alice", "projectId": "1", "project": _ref(PROJECTS[0])},
+] if SINCE_180 else [
     {"id": "1", "workspaceId": "1", "name": "Billing", "query": "labels = billing OR type = Bug ORDER BY updated DESC", "createdBy": "alice"},
     {"id": "2", "workspaceId": "1", "name": "Everything", "query": "", "createdBy": "alice"},
 ]
@@ -642,7 +711,7 @@ def _board_answer(query, variables):
         return {"issueBoards": [b for b in BOARDS if b["workspaceId"] == variables.get("w")]}
     if "issueBoard(" in query:
         board = next(b for b in BOARDS if b["id"] == variables["id"])
-        found = _found(board["query"])
+        found = [i for i in _found(board["query"]) if not board.get("projectId") or i.get("project", {}).get("id") == board["projectId"]]
         columns = [{"status": s["key"], "label": s["label"], "color": s["color"], "closed": s["closed"],
                     "total": sum(1 for i in found if i["status"] == s["key"]),
                     "issues": [_card(i) for i in sorted(found, key=lambda i: i["lastModifiedAt"], reverse=True) if i["status"] == s["key"]]}
@@ -685,11 +754,27 @@ def _agent_member(id, agent, replies):
 PEOPLE = {"alice": "alice", "ben": "Ben Okafor", "maya": "Maya Lind", "noor": "Noor Haddad"}
 
 
-def _said(index, who, content, minutes, reactions=()):
+def _name(who):
+    return PEOPLE[who] if who in PEOPLE else AGENTS[int(who) - 1]["name"]
+
+
+def _said(index, who, content, minutes, reactions=(), parent=None, quote=None, attachments=()):
     person = who in PEOPLE
     return {"index": index, "content": content, "username": who if person else None, "agentId": None if person else who,
-            "authorName": PEOPLE[who] if person else AGENTS[int(who) - 1]["name"], "at": ago(minutes),
-            "reactions": [_reaction(e, r) for e, r in reactions]}
+            "authorName": _name(who), "at": ago(minutes),
+            "reactions": [_reaction(e, r) for e, r in reactions], "parentIndex": parent, "replyCount": 0,
+            "quote": quote, "attachments": list(attachments), "groupMention": None, "reached": []}
+
+
+def _quote(message):
+    return {"index": message["index"], "username": message["username"], "agentId": message["agentId"],
+            "authorName": message["authorName"], "text": message["content"][:200], "at": message["at"], "deleted": False}
+
+
+def _counted(messages):
+    for m in messages:
+        m["replyCount"] = sum(1 for r in messages if r.get("parentIndex") == m["index"])
+    return messages
 
 
 def _reaction(emoji, who):
@@ -715,6 +800,13 @@ GROUPS = {
           "unreadCount": 1, "mayDelete": False, "direct": True,
           "members": [_person("9", "ben", "Ben Okafor"), _person("10", "alice", "alice")]},
 }
+for _g in GROUPS.values():
+    _g.update({"repliesWakeAgents": True, "groupMentionsAskAgents": False, "trackerLinked": False,
+               "groupMentions": [] if _g["direct"] else [
+                   {"mention": "ALL", "people": sum(1 for m in _g["members"] if m["kind"] == "PERSON") - 1,
+                    "agents": sum(1 for m in _g["members"] if m["kind"] == "AGENT")},
+                   {"mention": "ONLINE", "people": 1, "agents": 0}]})
+
 GROUP_MESSAGES = {
     "1": [
         _said(0, "ben", "Morning! Are we still shipping 4.2 on Thursday?", 95),
@@ -723,10 +815,13 @@ GROUP_MESSAGES = {
         _said(2, "2", "Here's a first pass:\n\n- **Billing export** no longer fails on long customer names\n- Faster search in the help centre\n"
                       "- Webhooks honour `retry_after`\n\nShall I add the known issues too?", 88, [("🎉", "maya"), ("👍", "ben"), ("👍", "alice")]),
         _said(3, "alice", "Looks good. @ben can you check the webhook line before it goes out?", 30),
-        _said(4, "ben", "Checked, it's right. Ship it.", 12, [("✅", "maya")]),
+        _said(4, "ben", "@alice checked, it's right. Ship it once #14 is in.", 12, [("✅", "maya")]),
+        _said(5, "maya", "#14 is in review now, should land this afternoon.", 10, parent=4),
+        _said(6, "2", "I'll add it to the notes once it's merged.", 9, parent=4),
     ],
     "2": [
-        _said(0, "ben", "EU sign-ins are failing since 07:40. Looking at the identity provider now.", 20),
+        _said(0, "ben", "EU sign-ins are failing since 07:40. Looking at the identity provider now.", 20,
+              attachments=[{"id": "9", "filename": "incident-report.txt", "contentType": "text/plain", "sizeBytes": 26}]),
         _said(1, "ben", "@alice the status page needs an update, can you take it?", 4),
     ],
     "3": [
@@ -734,6 +829,11 @@ GROUP_MESSAGES = {
         _said(1, "ben", "After lunch? I'm in the incident room until then.", 40),
     ],
 }
+# Alice's answer quotes the draft it answers.
+GROUP_MESSAGES["1"][3]["quote"] = _quote(GROUP_MESSAGES["1"][2])
+for _m in GROUP_MESSAGES.values():
+    _counted(_m)
+
 GROUP_NOTICES = {
     "1": [_notice(1, 0, "STARTED", "maya", 600), _notice(2, 0, "ADDED", "maya", 600, ["Ben Okafor", "alice"], ["Release notes writer"]),
           _notice(3, 3, "ADDED", "alice", 50, agents=["Support responder"])],
@@ -757,7 +857,7 @@ def group_push(gid, event, payload):
             q.put((event, payload))
 
 
-def _group_answers(gid, said):
+def _group_answers(gid, said, thread=None):
     """The agents a message wakes: those named with @, and one judging the rest says it has nothing to add."""
     group = GROUPS[gid]
     for member in [m for m in group["members"] if m["kind"] == "AGENT"]:
@@ -770,8 +870,11 @@ def _group_answers(gid, said):
             group_push(gid, "working", dict(ref, sessionId=None))
             time.sleep(min(STREAM_PIECES / 2, 4))
             messages = GROUP_MESSAGES[gid]
-            answer = _said(len(messages), member["agentId"], f"On it. I've read *\"{said[:60]}\"* and I'll come back here with what I find.", 0)
+            # From 1.8 an agent answers in a thread under what woke it.
+            answer = _said(len(messages), member["agentId"], f"On it. I've read *\"{said[:60]}\"* and I'll come back here with what I find.", 0,
+                           parent=thread if SINCE_180 else None)
             messages.append(answer)
+            _counted(messages)
             group["lastMessageAt"] = answer["at"]
             group_push(gid, "message", answer)
             group_push(gid, "read", {"memberId": member["id"], "kind": "AGENT", "username": None, "agentId": member["agentId"],
@@ -799,16 +902,37 @@ def group_answer(query, variables):
         return {"groupChatNotices": GROUP_NOTICES.get(gid, [])}
     if "groupChatReads" in query:
         return {"groupChatReads": GROUP_READS.get(gid, [])}
+    if "chatsAnswering" in query:
+        return {"chatsAnswering": ["2"]}
+    if "searchGroupChatMessages" in query:
+        wanted = variables["q"].lower()
+        hits = [m for m in GROUP_MESSAGES.get(gid, []) if wanted in m["content"].lower() or wanted in m["authorName"].lower()]
+        return {"searchGroupChatMessages": list(reversed(hits))[: variables.get("n") or 50]}
+    for setting, field in (("setGroupChatRepliesWakeAgents", "repliesWakeAgents"), ("setGroupChatGroupMentionsAskAgents", "groupMentionsAskAgents")):
+        if setting in query:
+            GROUPS[gid][field] = variables["on"]
+            return {setting: GROUPS[gid]}
+    if "linkGroupChatToTracker" in query:
+        GROUPS[gid]["trackerLinked"] = variables["l"]
+        return {"linkGroupChatToTracker": GROUPS[gid]}
     if "markGroupChatRead" in query:
         GROUPS[gid]["unreadCount"] = 0
         return {"markGroupChatRead": {"id": gid}}
     if "sendGroupChatMessage" in query:
         messages = GROUP_MESSAGES[gid]
-        said = _said(len(messages), "alice", variables["t"], 0)
+        quoted = variables.get("r")
+        files = [{"id": str(a), "filename": "picture.png", "contentType": "image/png", "sizeBytes": 1024} for a in variables.get("a") or []]
+        said = _said(len(messages), "alice", variables["t"], 0, parent=variables.get("p"),
+                     quote=_quote(messages[quoted]) if quoted is not None else None, attachments=files)
+        if re.search(r"(^|\W)@(all|online)\b", variables["t"], re.I):
+            said["groupMention"] = "ALL" if "@all" in variables["t"].lower() else "ONLINE"
+            said["reached"] = [{"kind": "PERSON", "username": u, "agentId": None, "name": PEOPLE[u]}
+                               for m in GROUPS[gid]["members"] if m["kind"] == "PERSON" and (u := m["username"]) != "alice"]
         messages.append(said)
+        _counted(messages)
         GROUPS[gid]["lastMessageAt"] = said["at"]
         group_push(gid, "message", said)
-        threading.Thread(target=_group_answers, args=(gid, variables["t"]), daemon=True).start()
+        threading.Thread(target=_group_answers, args=(gid, variables["t"], said["parentIndex"] if said["parentIndex"] is not None else said["index"]), daemon=True).start()
         return {"sendGroupChatMessage": said}
     if "reactToGroupChatMessage" in query:
         message = GROUP_MESSAGES[gid][variables["i"]]
@@ -933,9 +1057,16 @@ def work_answer(query, variables):
         return {"workspaceIssueTypes": ISSUE_TYPES}
     if "workspaceIssueLabels" in query:
         return {"workspaceIssueLabels": sorted({label for issue in ISSUES for label in issue["labels"]})}
+    if "issueProjects" in query:
+        return {"issueProjects": [dict(p, issues=sum(1 for i in ISSUES if i["project"]["id"] == p["id"]),
+                                       boards=sum(1 for b in BOARDS if b.get("projectId") == p["id"])) for p in PROJECTS]}
+    if "issueHistory" in query:
+        issue = next((i for i in ISSUES if i["number"] == variables.get("n") and w == "1"), None)
+        return {"issueHistory": _history(issue) if issue else None}
     if "workspaceIssues" in query:
         found = [i for i in ISSUES if (w == "1") and (not variables.get("s") or i["status"] == variables["s"].upper())
-                 and (not variables.get("q") or variables["q"].lower() in i["title"].lower())]
+                 and (not variables.get("q") or variables["q"].lower() in i["title"].lower())
+                 and (not variables.get("pr") or i["project"]["id"] in variables["pr"])]
         page, size = variables.get("p") or 0, variables.get("n") or 20
         return {"workspaceIssues": {"totalElements": len(found), "content": found[page * size:(page + 1) * size]}}
     if "workspaceIssue(" in query:
@@ -959,10 +1090,22 @@ def work_answer(query, variables):
     issue = next((i for i in ISSUES if i["id"] == variables.get("id")), None)
     if "createIssue" in query:
         made = _issue(max(i["number"] for i in ISSUES) + 1, variables["i"]["title"], (variables["i"].get("status") or "OPEN").upper(), 0)
+        if SINCE_180:
+            made["project"] = _ref(next((p for p in PROJECTS if p["id"] == variables["i"].get("projectId")), PROJECTS[0]))
         ISSUES.insert(0, made)
         return {"createIssue": made}
     if "updateIssue" in query and issue:
         change = variables["i"]
+        if "status" in change and change["status"].upper() != issue["status"]:
+            _happened(issue, "STATUS", issue["status"], change["status"].upper())
+        for label in set(change.get("labels") or issue["labels"]) - set(issue["labels"]):
+            _happened(issue, "LABEL", None, label)
+        for label in set(issue["labels"]) - set(change.get("labels", issue["labels"])):
+            _happened(issue, "LABEL", label, None)
+        if "projectId" in change and change["projectId"] != issue["project"]["id"]:
+            moved = next(p for p in PROJECTS if p["id"] == change["projectId"])
+            _happened(issue, "PROJECT", issue["project"]["key"], moved["key"])
+            issue["project"] = _ref(moved)
         for field in ("title", "description", "labels"):
             if field in change:
                 issue[field] = change[field]
@@ -1000,7 +1143,9 @@ def work_answer(query, variables):
         task = next((t for t in TASKS if any(r["id"] == variables.get("id") for r in t["requests"])), None)
     if "workspaceTasks" in query:
         found = [t for t in TASKS if w == "1" and (not variables.get("s") or t["status"] == variables["s"])
-                 and (not variables.get("q") or variables["q"].lower() in t["title"].lower())]
+                 and (not variables.get("q") or variables["q"].lower() in t["title"].lower())
+                 and (not variables.get("a") or t["agentId"] == variables["a"])]
+        found.sort(key=lambda t: -int(t["id"]))
         page, size = variables.get("p") or 0, variables.get("n") or 20
         return {"workspaceTasks": {"totalElements": len(found), "content": found[page * size:(page + 1) * size]}}
     if "startTask" in query:
@@ -1036,7 +1181,212 @@ def work_answer(query, variables):
     return None
 
 
+# Alice's own settings, as /api/session tells them and the Preferences page changes them.
+ME = {"username": "alice", "displayName": "alice", "admin": True, "email": "alice@northwind.example", "emailNotifications": True,
+      "language": None, "chatCostShown": True, "chatAvatarShown": True, "chatSpeedShown": False, "groupChatsShown": 5,
+      "timeZone": "Europe/Warsaw", "tokensAllowed": True, "passwordChangeable": True}
+TOKENS = [{"id": "1", "name": "Claude Code on the laptop", "createdAt": ago(40000), "lastUsedAt": ago(30), "readOnly": False, "tools": None, "workspaces": None},
+          {"id": "2", "name": "Grafana dashboard", "createdAt": ago(90000), "lastUsedAt": None, "readOnly": True, "tools": None, "workspaces": ["1"]}]
+CLIENTS = [{"id": "1", "name": "Chrome on the work laptop", "client": "Chrome", "createdAt": ago(20000), "lastUsedAt": ago(5)}]
+SLACK_LINKS = []
+
+
+def _connection(id_, name, type_, url, status, message=None, **more):
+    c = {"id": id_, "workspaceId": "1", "name": name, "description": None, "type": type_, "pluginType": None, "preset": None, "url": url,
+         "urlOverride": None, "effectiveUrl": url, "grantNewAgents": False, "agentHttpPaths": False, "authType": "NONE", "inherited": False,
+         "secretSet": False, "secretVariableName": None, "secretVariableMissing": False, "appTokenSet": False, "appTokenVariableName": None,
+         "userTokenSet": False, "userTokenVariableName": None, "smtpPort": None, "smtpUsername": None, "smtpFrom": None, "smtpSecurity": "NONE",
+         "mailFolder": None, "clientId": None, "tenantId": None, "installationId": None, "status": status, "lastCheckMessage": message,
+         "lastCheckedAt": ago(30) if status in ("CONNECTED", "FAILED") else None}
+    c.update(more)
+    return c
+
+
+CONNECTIONS = [
+    _connection("1", "Billing API", "HTTP", "https://billing.northwind.example/api", "CONNECTED", "Answered 200 OK.",
+                description="Invoices, refunds and payouts", authType="BEARER_TOKEN", secretSet=True, agentHttpPaths=True),
+    _connection("2", "Support Slack", "SLACK", "https://slack.com/api", "CONNECTED", "Connected as northwind-bot.",
+                inherited=True, secretSet=True, appTokenSet=True, grantNewAgents=True),
+    _connection("3", "Support mailbox", "IMAP", "imap.northwind.example", "FAILED", "The server refused the password.",
+                smtpPort=993, smtpSecurity="TLS", smtpUsername="support@northwind.example", secretSet=True, mailFolder="INBOX"),
+    _connection("4", "Outgoing mail", "SMTP", "smtp.northwind.example", "NOT_CHECKED", smtpPort=587, smtpSecurity="STARTTLS",
+                smtpFrom="orknux@northwind.example"),
+]
+MCP_SERVERS = [
+    {"id": "1", "workspaceId": "1", "name": "confluence", "address": "https://mcp.northwind.example/confluence", "description": "The team's Confluence, read only",
+     "authType": "BEARER_TOKEN", "secretSet": True, "secretVariableName": None, "secretVariableMissing": False, "reachable": True,
+     "lastCheckedAt": ago(10), "checkDetail": "Answered, with 12 tools.", "toolCount": 12},
+    {"id": "2", "workspaceId": "1", "name": "grafana", "address": "https://grafana.northwind.example/mcp", "description": None,
+     "authType": "API_KEY", "secretSet": False, "secretVariableName": "GRAFANA_KEY", "secretVariableMissing": True, "reachable": False,
+     "lastCheckedAt": ago(10), "checkDetail": "It refused the key: 401 Unauthorized.", "toolCount": None},
+]
+BOXES = [
+    {"id": "local", "name": "local", "kind": "LOCAL", "label": "local", "address": None, "hasToken": False, "health": {"status": "UP", "detail": None},
+     "activeSessions": 1, "capacity": {"active": 1, "busy": 1, "idle": 0, "max": 4, "free": 3}, "createdAt": None},
+    {"id": "7", "name": "build sandbox", "kind": "REMOTE", "label": "build", "address": "http://sandbox.internal:8090", "hasToken": True,
+     "health": {"status": "UP", "detail": None}, "activeSessions": 3, "capacity": {"active": 3, "busy": 2, "idle": 1, "max": 8, "free": 5}, "createdAt": ago(9000)},
+    {"id": "8", "name": "gpu box", "kind": "REMOTE", "label": "gpu", "address": "http://gpu.internal:8090", "hasToken": False,
+     "health": {"status": "DOWN", "detail": "Connection refused"}, "activeSessions": None, "capacity": None, "createdAt": ago(3000)},
+]
+
+
+def _named_input(given):
+    return {k: v for k, v in given.items() if k != "workspaceId"}
+
+
+def integration_answer(query, variables):
+    i = variables.get("i") or {}
+    if "workspaceConnections(" in query:
+        return {"workspaceConnections": sorted(CONNECTIONS, key=lambda c: c["name"].lower())}
+    if "workspaceConnection(" in query:
+        return {"workspaceConnection": next((c for c in CONNECTIONS if c["id"] == variables["id"]), None)}
+    if "createWorkspaceConnection" in query:
+        new = _connection(str(max(int(c["id"]) for c in CONNECTIONS) + 1), i["name"], i["type"], i.get("url") or "", "NOT_CHECKED")
+        for key, value in _named_input(i).items():
+            if key in ("secret", "appToken", "userToken"):
+                new[key + "Set" if key != "secret" else "secretSet"] = True
+            elif key in new:
+                new[key] = value
+        new["effectiveUrl"] = new["url"]
+        CONNECTIONS.append(new)
+        return {"createWorkspaceConnection": new}
+    if "updateWorkspaceConnection" in query:
+        c = next(c for c in CONNECTIONS if c["id"] == variables["id"])
+        print("update connection:", json.dumps(i), flush=True)
+        for key, value in i.items():
+            if key in ("secret", "appToken", "userToken"):
+                c[key + "Set" if key != "secret" else "secretSet"] = value != ""
+            elif key in c:
+                c[key] = value if value != "" or key not in ("urlOverride", "description") else None
+        c["effectiveUrl"] = c["urlOverride"] or c["url"]
+        return {"updateWorkspaceConnection": c}
+    if "testNewWorkspaceConnection" in query:
+        ok = "fail" not in (i.get("url") or "")
+        return {"testNewWorkspaceConnection": {"status": "CONNECTED" if ok else "FAILED", "message": "Answered 200 OK." if ok else "Could not reach it."}}
+    if "testEditedWorkspaceConnection" in query:
+        return {"testEditedWorkspaceConnection": {"status": "CONNECTED", "message": "Answered 200 OK."}}
+    if "testWorkspaceConnection" in query:
+        c = next(c for c in CONNECTIONS if c["id"] == variables["id"])
+        c.update({"status": "CONNECTED", "lastCheckMessage": "Answered 200 OK.", "lastCheckedAt": ago(0)})
+        return {"testWorkspaceConnection": c}
+    if "duplicateWorkspaceConnection" in query:
+        c = dict(next(c for c in CONNECTIONS if c["id"] == variables["id"]))
+        c.update({"id": str(max(int(x["id"]) for x in CONNECTIONS) + 1), "name": c["name"] + " (copy)", "status": "NOT_CHECKED", "inherited": False})
+        CONNECTIONS.append(c)
+        return {"duplicateWorkspaceConnection": c}
+    if "disconnectWorkspaceConnection" in query:
+        CONNECTIONS[:] = [c for c in CONNECTIONS if c["id"] != variables["id"]]
+        return {"disconnectWorkspaceConnection": True}
+    if "mcpServers(" in query:
+        return {"mcpServers": [dict(m, count=m["toolCount"] or 0) for m in sorted(MCP_SERVERS, key=lambda m: m["name"])]}
+    if "mcpServer(" in query:
+        return {"mcpServer": next((m for m in MCP_SERVERS if m["id"] == variables["id"]), None)}
+    if "createMcpServer" in query:
+        new = {"id": str(max(int(m["id"]) for m in MCP_SERVERS) + 1), "workspaceId": "1", "name": i["name"], "address": i["address"],
+               "description": i.get("description"), "authType": i.get("authType") or "NONE", "secretSet": bool(i.get("secret")),
+               "secretVariableName": None, "secretVariableMissing": False, "reachable": None, "lastCheckedAt": None, "checkDetail": None, "toolCount": None}
+        MCP_SERVERS.append(new)
+        return {"createMcpServer": new}
+    if "updateMcpServer" in query:
+        m = next(m for m in MCP_SERVERS if m["id"] == variables["id"])
+        print("update mcp:", json.dumps(i), flush=True)
+        for key in ("name", "address", "description", "authType"):
+            if key in i:
+                m[key] = i[key] or None if key == "description" else i[key]
+        if i.get("secret"):
+            m.update({"secretSet": True, "secretVariableName": None, "secretVariableMissing": False})
+        return {"updateMcpServer": m}
+    for field in ("checkMcpServerDraft", "checkMcpServerChanges", "checkMcpServer("):
+        if field in query:
+            return {field.rstrip("("): {"reachable": True, "detail": "Answered the handshake.", "tools": 7}}
+    if "duplicateMcpServer" in query:
+        m = dict(next(m for m in MCP_SERVERS if m["id"] == variables["id"]))
+        m.update({"id": str(max(int(x["id"]) for x in MCP_SERVERS) + 1), "name": m["name"] + " (copy)"})
+        MCP_SERVERS.append(m)
+        return {"duplicateMcpServer": m}
+    if "removeMcpServer" in query:
+        MCP_SERVERS[:] = [m for m in MCP_SERVERS if m["id"] != variables["id"]]
+        return {"removeMcpServer": ["Support responder"]}
+    if "{ boxLabels }" in query:
+        return {"boxLabels": sorted({b["label"] for b in BOXES})}
+    if "boxes {" in query:
+        return {"boxes": BOXES}
+    if "box(id" in query:
+        return {"box": next((b for b in BOXES if b["id"] == variables["id"]), None)}
+    if "workspaceBoxes" in query:
+        return {"workspaceBoxes": [{"id": b["id"], "name": b["name"], "kind": b["kind"], "label": b["label"], "recipesOverridden": False,
+                                    "shownRecipes": 2, "ownRecipes": 0, "agents": 1} for b in BOXES]}
+    if "createBox" in query or "updateBox" in query:
+        field = "createBox" if "createBox" in query else "updateBox"
+        b = {"id": str(max(int(x["id"]) for x in BOXES if x["id"].isdigit()) + 1), "kind": "REMOTE", "health": None, "activeSessions": None,
+             "capacity": None, "createdAt": ago(0), "hasToken": False} if field == "createBox" else next(x for x in BOXES if x["id"] == variables["id"])
+        b.update({"name": i["name"], "label": i["label"], "address": i["address"]})
+        if i.get("token") is not None:
+            b["hasToken"] = i["token"] != ""
+        if field == "createBox":
+            BOXES.append(b)
+        return {field: b}
+    if "duplicateBox" in query:
+        b = dict(next(x for x in BOXES if x["id"] == variables["id"]))
+        b.update({"id": str(max(int(x["id"]) for x in BOXES if x["id"].isdigit()) + 1), "name": b["name"] + " (copy)"})
+        BOXES.append(b)
+        return {"duplicateBox": b}
+    if "deleteBox" in query:
+        BOXES[:] = [b for b in BOXES if b["id"] != variables["id"]]
+        return {"deleteBox": True}
+    if "testBoxConnection" in query:
+        ok = "gpu" not in variables["a"]
+        return {"testBoxConnection": {"ok": ok, "message": "Connected to orkbox 0.9.2" if ok else "Could not reach the box: connection refused",
+                                      "version": "0.9.2" if ok else None}}
+    return None
+
+
+def prefs_answer(query, variables):
+    setters = {"setUserEmail": ("email", lambda v: v.get("e") or None), "setUserEmailNotifications": ("emailNotifications", lambda v: v["on"]),
+               "setChatCostShown": ("chatCostShown", lambda v: v["on"]), "setChatAvatarShown": ("chatAvatarShown", lambda v: v["on"]),
+               "setChatSpeedShown": ("chatSpeedShown", lambda v: v["on"]), "setMyLanguage": ("language", lambda v: v.get("l")),
+               "setMyTimeZone": ("timeZone", lambda v: v.get("z"))}
+    for field, (key, value) in setters.items():
+        if field + "(" in query:
+            ME[key] = value(variables)
+            return {field: dict(ME, emailChosen=ME["email"] is not None)}
+    if "setGroupChatsShown" in query:
+        if not 1 <= variables["n"] <= 50:
+            return "ERROR:GroupChatsShownInvalid"
+        ME["groupChatsShown"] = variables["n"]
+        return {"setGroupChatsShown": {"groupChatsShown": ME["groupChatsShown"]}}
+    if "changeMyPassword" in query:
+        if variables["c"] != "correct horse":
+            return "ERROR:The current password is not right."
+        return {"changeMyPassword": True}
+    if "myTokens" in query:
+        return {"myTokens": TOKENS}
+    if "deleteUserToken" in query:
+        TOKENS[:] = [t for t in TOKENS if t["id"] != variables["id"]]
+        return {"deleteUserToken": True}
+    if "myClients" in query:
+        return {"myClients": CLIENTS}
+    if "disconnectClient" in query:
+        CLIENTS[:] = [c for c in CLIENTS if c["id"] != variables["id"]]
+        return {"disconnectClient": True}
+    if "mySlackLinks" in query:
+        return {"mySlackLinks": SLACK_LINKS}
+    if "startSlackLink" in query:
+        # As if pasted to the bot a few seconds later.
+        threading.Timer(6, lambda: SLACK_LINKS.append({"id": "1", "slackTeamId": "T01", "slackUserId": "U0ALICE", "slackName": "alice",
+                                                       "linkedAt": ago(0)})).start()
+        return {"startSlackLink": {"code": "K7P-4QX", "expiresAt": ago(-10), "message": "link K7P-4QX"}}
+    if "unlinkSlack" in query:
+        SLACK_LINKS[:] = [l for l in SLACK_LINKS if l["id"] != variables["id"]]
+        return {"unlinkSlack": True}
+    return None
+
+
 def answer(query, variables):
+    if not SINCE_180:
+        for field in NEW_IN_180:
+            if field in query:
+                return f"ERROR:Validation error (FieldUndefined@[{field}]) : Field '{field}' in type 'Query' is undefined"
     if not SINCE_170:
         for field in NEW_IN_170:
             if field in query:
@@ -1044,6 +1394,12 @@ def answer(query, variables):
                 return f"ERROR:Validation error (FieldUndefined@[{name}]) : Field '{name}' in type 'Query' is undefined"
         if "modelId" in json.dumps(variables.get("input") or {}):
             return "ERROR:Validation error (WrongType@[startChat]) : argument 'input' contains a field not in 'StartChatInput': 'modelId'"
+    integrated = integration_answer(query, variables)
+    if integrated is not None:
+        return integrated
+    preferred = prefs_answer(query, variables)
+    if preferred is not None:
+        return preferred
     grouped = group_answer(query, variables)
     if grouped is not None:
         return grouped
@@ -1059,6 +1415,16 @@ def answer(query, variables):
     if "modulesSwitchedOff" in query:
         # What Admin Settings → Modules switched off: none, unless ORKNUX_OFF names some (explore.feeds,design).
         return {"modulesSwitchedOff": [one for one in os.environ.get("ORKNUX_OFF", "").split(",") if one]}
+    if "readMyNotifications" in query:
+        waiting = [b for b in BELL if b["unread"]]
+        for b in waiting:
+            b["unread"] = False
+        return {"readMyNotifications": len(waiting)}
+    if "readMyNotification(" in query:
+        found = next((b for b in BELL if b["id"] == variables["id"]), None)
+        if found:
+            found["unread"] = False
+        return {"readMyNotification": found is not None}
     if "myNotifications" in query:
         return {"myNotifications": BELL[: variables.get("n") or 50]}
     fed = feed_answer(query, variables)
@@ -1094,12 +1460,6 @@ def answer(query, variables):
         return {"variableCatalogs": [{"id": "1", "name": "Billing", "count": 6}]}
     if "workspaceSharesReceived" in query:
         return {"workspaceSharesReceived": []}
-    if "workspaceConnections" in query:
-        return {"workspaceConnections": [{"id": "1", "name": "Billing API", "type": "HTTP"}]}
-    if "boxLabels" in query:
-        return {"boxLabels": ["build"]}
-    if "mcpServers" in query:
-        return {"mcpServers": []}
     if "chatCommands" in query:
         return {"chatCommands": [{"name": "runs", "summary": "The most recent runs in this workspace", "argument": None, "warning": None}]}
     if "workspaces(" in query:
@@ -1124,6 +1484,9 @@ def answer(query, variables):
         print("during turn:", variables, flush=True)
         return {"postChatMessageDuringTurn": True}
     if "markChatRead" in query:
+        for chat in SESSIONS:
+            if chat["id"] == str(variables["id"]):
+                chat["unreadCount"] = 0
         return {"markChatRead": {"id": variables["id"]}}
     raise ValueError(f"The demonstration has no answer to: {query[:80]}")
 
@@ -1142,11 +1505,19 @@ class Handler(BaseHTTPRequestHandler):
             # SIGN_IN=INTERNAL asks for a username and password, and takes any.
             self.reply(json.dumps({"method": os.environ.get("SIGN_IN", "NONE"), "displayName": "no sign-in at all"}))
         elif self.path == "/api/session":
-            self.reply(json.dumps({"username": "alice", "displayName": "alice"}))
+            self.reply(json.dumps(ME))
         elif self.path == "/ring":
             self.reply(json.dumps(ring()))
         elif self.path == "/api/attachments/9":
             self.reply("A made-up incident report.", "text/plain")
+        elif self.path == "/api/attachments/10":
+            # What an upload is: the app's own icon, as a picture somebody sent.
+            icon = os.path.join(os.path.dirname(__file__), "..", "fastlane", "metadata", "android", "en-US", "images", "icon.png")
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.end_headers()
+            with open(icon, "rb") as f:
+                self.wfile.write(f.read())
         elif self.path.startswith("/api/group-chats/") and self.path.endswith("/follow"):
             self.follow_group(self.path.split("/")[3])
         elif "/follow" in self.path:
@@ -1212,6 +1583,10 @@ class Handler(BaseHTTPRequestHandler):
             SESSIONS[3]["title"] = "Renamed on the web"
         self.reply("{}")
 
+    def do_DELETE(self):
+        print("discard:", self.path, flush=True)
+        self.reply("{}")
+
     def do_POST(self):
         if self.path == "/api/session":
             self.rfile.read(int(self.headers.get("Content-Length", 0)))
@@ -1230,7 +1605,7 @@ class Handler(BaseHTTPRequestHandler):
             print("upload:", self.headers.get("Content-Type", "")[:30], size, "bytes", flush=True)
             self.rfile.read(size)
             # As the real server spells it: the id is a number here, unlike in GraphQL.
-            self.reply(json.dumps({"attachments": [{"id": 9, "filename": "picture.png", "contentType": "image/png", "sizeBytes": size, "uploadedBy": "alice"}]}))
+            self.reply(json.dumps({"attachments": [{"id": 10 if "/group-chats/" in self.path else 9, "filename": "picture.png", "contentType": "image/png", "sizeBytes": size, "uploadedBy": "alice"}]}))
             return
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or "{}")
         try:

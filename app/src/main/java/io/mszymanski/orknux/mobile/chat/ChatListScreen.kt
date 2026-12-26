@@ -41,6 +41,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -80,12 +82,18 @@ fun ChatListScreen(
     groups: GroupListViewModel? = null,
     me: String? = null,
     onOpenGroup: (GroupChat) -> Unit = {},
+    /** Where a notification's link goes: a chat, a channel, a task or an issue; false where the app has no such screen. */
+    onRoute: (String) -> Boolean = { false },
 ) {
     val state by model.state.collectAsState()
     val groupState = groups?.state?.collectAsState()?.value
     val channelsOffered = groups != null && groupState?.off != true
-    var tab by rememberSaveable { mutableStateOf(0) }
-    val onChannels = channelsOffered && tab == 1
+    val tabs = listOfNotNull("Chats", "Channels".takeIf { channelsOffered }, "Notifications".takeIf { state.since180 })
+    var chosenTab by rememberSaveable { mutableStateOf("Chats") }
+    val tab = chosenTab.takeIf { it in tabs } ?: "Chats"
+    val onChannels = tab == "Channels"
+    val onNotes = tab == "Notifications"
+    LaunchedEffect(onNotes) { if (onNotes) model.loadNotes() }
     LaunchedEffect(state.workspace?.id) { groups?.show(state.workspace?.id) }
     var query by rememberSaveable { mutableStateOf("") }
     var acting by remember { mutableStateOf<ChatSession?>(null) }
@@ -113,20 +121,29 @@ fun ChatListScreen(
         HorizontalDivider(color = Ork.border)
 
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (channelsOffered) {
-                Tabs(listOf("Chats", "Channels"), tab) { tab = it }
+            if (tabs.size > 1) {
+                Tabs(tabs, tabs.indexOf(tab)) { chosenTab = tabs[it] }
             }
-            if (!onChannels) {
+            if (onNotes) {
+                NoteFilter(state, model)
+            } else if (!onChannels) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     SectionLabel("User chats", Modifier.weight(1f))
                     PrimaryButton("+ New", { state.workspace?.let { onNew(it.id) } }, enabled = state.workspace != null, compact = true)
                 }
             }
-            OrkField(query, { query = it }, if (onChannels) "Search channels…" else "Search chats…", leading = OrkIcons.Search)
+            if (!onNotes) OrkField(query, { query = it }, if (onChannels) "Search channels…" else "Search chats…", leading = OrkIcons.Search)
             state.error?.let { Banner(it) }
         }
 
-        if (onChannels && groups != null) {
+        if (onNotes) {
+            PullToRefreshBox(false, model::loadNotes, Modifier.weight(1f)) {
+                Notes(state) { note ->
+                    model.readNote(note)
+                    note.link?.let { link -> io.mszymanski.orknux.mobile.notify.Bell.linkRoute(note.workspaceId, link) }?.let(onRoute)
+                }
+            }
+        } else if (onChannels && groups != null) {
             ChannelsTab(groups, query, me, onOpenGroup, Modifier.weight(1f))
         } else PullToRefreshBox(state.refreshing, model::refresh, Modifier.weight(1f)) {
             val chats = state.chats
@@ -136,7 +153,7 @@ fun ChatListScreen(
                 state.noWorkspaces -> Centred("You are not in a workspace yet.")
                 chats != null && chats.isEmpty() -> Centred("No chats yet. Start one with + New.")
                 chats != null && found.isEmpty() -> Centred("No chat is called that.")
-                else -> ChatRows(found, onOpen = { onOpen(it.workspaceId, it.id) }, onAct = { acting = it })
+                else -> ChatRows(found, state.answering, onOpen = { onOpen(it.workspaceId, it.id) }, onAct = { acting = it })
             }
         }
     }
@@ -182,24 +199,24 @@ private fun Centred(text: String) {
 }
 
 @Composable
-private fun ChatRows(chats: List<ChatSession>, onOpen: (ChatSession) -> Unit, onAct: (ChatSession) -> Unit) {
+private fun ChatRows(chats: List<ChatSession>, answering: Set<String>, onOpen: (ChatSession) -> Unit, onAct: (ChatSession) -> Unit) {
     val pinned = chats.filter { it.pinned }
     val recent = chats.filterNot { it.pinned }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = 32.dp)) {
         if (pinned.isNotEmpty()) {
             item { SectionLabel("Pinned", Modifier.padding(start = 8.dp, top = 4.dp, bottom = 8.dp)) }
-            items(pinned, key = { it.id }) { ChatRow(it, onOpen, onAct) }
+            items(pinned, key = { it.id }) { ChatRow(it, it.id in answering, onOpen, onAct) }
         }
         if (recent.isNotEmpty()) {
             item { SectionLabel("Recent", Modifier.padding(start = 8.dp, top = if (pinned.isEmpty()) 4.dp else 16.dp, bottom = 8.dp)) }
-            items(recent, key = { it.id }) { ChatRow(it, onOpen, onAct) }
+            items(recent, key = { it.id }) { ChatRow(it, it.id in answering, onOpen, onAct) }
         }
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ChatRow(chat: ChatSession, onOpen: (ChatSession) -> Unit, onAct: (ChatSession) -> Unit) {
+private fun ChatRow(chat: ChatSession, answering: Boolean, onOpen: (ChatSession) -> Unit, onAct: (ChatSession) -> Unit) {
     val unread = chat.unreadCount > 0
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(Ork.radius8))
@@ -216,11 +233,11 @@ private fun ChatRow(chat: ChatSession, onOpen: (ChatSession) -> Unit, onAct: (Ch
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            val by = listOfNotNull(chat.answeredBy, whenLine(chat.lastMessageAt ?: chat.createdAt)).joinToString(" · ")
+            val by = listOfNotNull(chat.answeredBy, if (answering) "Answering…" else whenLine(chat.lastMessageAt ?: chat.createdAt)).joinToString(" · ")
             if (by.isNotEmpty()) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    ProviderMark(chat.providerType, size = 12.dp, tint = Ork.textMuted)
-                    Text(by, style = MaterialTheme.typography.bodySmall, color = Ork.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (answering) AnsweringDot() else ProviderMark(chat.providerType, size = 12.dp, tint = Ork.textMuted)
+                    Text(by, style = MaterialTheme.typography.bodySmall, color = if (answering) Ork.accent else Ork.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -251,7 +268,7 @@ private fun UserMenu(userName: String?, onOptions: () -> Unit, onSignOut: () -> 
             UserAvatar(userName)
         }
         DropdownMenu(open, { open = false }, containerColor = Ork.surfaceRaised) {
-            DropdownMenuItem(text = { Text("Options") }, onClick = { open = false; onOptions() })
+            DropdownMenuItem(text = { Text("Preferences") }, onClick = { open = false; onOptions() })
             DropdownMenuItem(
                 text = { Text("Sign out") },
                 leadingIcon = { Icon(OrkIcons.LogOut, null, Modifier.size(18.dp), tint = Ork.textSecondary) },
@@ -281,6 +298,62 @@ private fun ChatActions(chat: ChatSession, onDismiss: () -> Unit, onPin: () -> U
 private val TIME = DateTimeFormatter.ofPattern("MMM d, HH:mm")
 
 /** An ISO-8601 instant in this device's zone, or null for one that is not. */
+/** A chat an agent is answering now: a dot that breathes, as the web's list marks it. */
+@Composable
+private fun AnsweringDot() {
+    val breath = androidx.compose.animation.core.rememberInfiniteTransition(label = "answering")
+    val alpha by breath.animateFloat(
+        0.35f, 1f,
+        androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(700), androidx.compose.animation.core.RepeatMode.Reverse),
+        label = "answering",
+    )
+    Box(Modifier.padding(2.dp).size(8.dp).graphicsLayer { this.alpha = alpha }.background(Ork.accent, RoundedCornerShape(99.dp)))
+}
+
+/** All or only the unread, and marking them read, over the notifications. */
+@Composable
+private fun NoteFilter(state: ChatListState, model: ChatListViewModel) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        io.mszymanski.orknux.mobile.issue.FilterChip("All", !state.unreadOnly) { model.showUnreadOnly(false) }
+        io.mszymanski.orknux.mobile.issue.FilterChip("Unread", state.unreadOnly) { model.showUnreadOnly(true) }
+        Spacer(Modifier.weight(1f))
+        if (state.notes?.any { it.unread } == true) {
+            androidx.compose.material3.TextButton(model::readAllNotes) { Text("Mark all as read", color = Ork.accent, style = MaterialTheme.typography.labelLarge) }
+        }
+    }
+    state.notesError?.let { Banner(it) }
+}
+
+@Composable
+private fun Notes(state: ChatListState, onOpen: (io.mszymanski.orknux.mobile.notify.BellItem) -> Unit) {
+    val shown = state.notes?.filter { !state.unreadOnly || it.unread }
+    when {
+        shown == null -> Centred("Loading…")
+        shown.isEmpty() -> Centred(if (state.unreadOnly) "No unread notifications." else "No notifications from chats or channels.")
+        else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = 32.dp)) {
+            items(shown, key = { it.id }) { note ->
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(Ork.radius8)).clickable { onOpen(note) }.padding(horizontal = 10.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(Modifier.padding(top = 6.dp).size(8.dp).background(if (note.unread) Ork.accent else androidx.compose.ui.graphics.Color.Transparent, RoundedCornerShape(99.dp)))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                note.actor, Modifier.weight(1f),
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = if (note.unread) FontWeight.SemiBold else FontWeight.Normal),
+                                color = if (note.unread) Ork.textPrimary else Ork.textBody, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                            whenLine(note.at)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Ork.textMuted) }
+                        }
+                        note.says?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Ork.textSecondary, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+                    }
+                }
+            }
+        }
+    }
+}
+
 fun whenLine(iso: String?): String? =
     iso?.let { runCatching { TIME.format(Instant.parse(it).atZone(ZoneId.systemDefault())) }.getOrNull() }
 

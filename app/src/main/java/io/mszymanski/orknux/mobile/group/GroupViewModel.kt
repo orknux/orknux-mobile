@@ -1,5 +1,6 @@
 package io.mszymanski.orknux.mobile.group
 
+import io.mszymanski.orknux.mobile.design.Unread
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.mszymanski.orknux.mobile.core.ApiException
@@ -110,8 +111,29 @@ data class GroupState(
     val since170: Boolean = false,
     /** Who could be added: the workspace's people and agents that can answer. */
     val candidates: GroupCandidates? = null,
+    /** The first message unread when the channel was opened, by its index, and how many were: kept for the visit. */
+    val unreadFrom: Int? = null,
+    val unreadCount: Int = 0,
+    /** Threads, quotes, files, @all and @online, search: a server from 1.8.0. */
+    val since180: Boolean = false,
+    /** The thread open over the channel: the index of the message that opened it. */
+    val thread: Int? = null,
+    /** The message the next one answers by quoting it. */
+    val quoting: GroupMessage? = null,
+    /** Files uploaded for the next message, not yet sent. */
+    val pending: List<io.mszymanski.orknux.mobile.chat.Attachment> = emptyList(),
+    /** The phone's own copy of each picture waiting to be sent, by attachment id, for its miniature. */
+    val previews: Map<String, String> = emptyMap(),
+    val uploading: Boolean = false,
+    /** What a search found, newest first; null with no search made. */
+    val found: List<GroupMessage>? = null,
+    val searching: Boolean = false,
 ) {
-    val lines: List<GroupLine> get() = Groups.timeline(messages, notices, notes)
+    /** The channel itself: thread replies are drawn in their thread, under the message that opened it. */
+    val lines: List<GroupLine> get() = Groups.withUnread(Groups.timeline(messages.filterNot { it.inThread }, notices, notes), unreadFrom, unreadCount)
+
+    /** The open thread: the message that opened it, then its replies. */
+    val threadMessages: List<GroupMessage> get() = thread?.let { root -> messages.filter { it.index == root || it.parentIndex == root } }.orEmpty()
     val seen: Map<Int, List<GroupRead>> get() = if (since170) Groups.seenAt(reads, messages, me) else emptyMap()
     val agents: List<GroupMember> get() = group?.members?.filter { it.agent }.orEmpty()
 }
@@ -128,10 +150,14 @@ class GroupViewModel(
     private var noteIds = 0L
     private var visible = false
 
+    /** Where the unread messages began is read once, from the count the server had before this visit read them. */
+    private var unreadDecided = false
+
     init {
         viewModelScope.launch {
             runCatching { whoAmI() }.onSuccess { me -> _state.update { it.copy(me = me) } }
             runCatching { api.since170() }.onSuccess { yes -> _state.update { it.copy(since170 = yes) } }
+            runCatching { api.since180() }.onSuccess { yes -> _state.update { it.copy(since180 = yes) } }
         }
     }
 
@@ -179,7 +205,18 @@ class GroupViewModel(
             val messages = api.messages(id)
             val notices = runCatching { api.notices(id) }.getOrDefault(_state.value.notices)
             val reads = runCatching { api.reads(id) }.getOrDefault(_state.value.reads)
-            _state.update { it.copy(group = group, messages = messages, notices = notices, reads = reads, loading = false, error = null) }
+            // The line goes in the channel itself: an unread reply marks the channel from the next message there.
+            val firstUnread = if (unreadDecided) null else Unread.firstOf(messages, group.unreadCount)
+                ?.let { at -> messages.drop(at).firstOrNull { !it.inThread }?.index }
+            val decided = !unreadDecided
+            unreadDecided = true
+            _state.update {
+                it.copy(
+                    group = group, messages = messages, notices = notices, reads = reads, loading = false, error = null,
+                    unreadFrom = if (decided) firstUnread else it.unreadFrom,
+                    unreadCount = if (decided && firstUnread != null) group.unreadCount.coerceAtMost(messages.size) else it.unreadCount,
+                )
+            }
             if (visible) runCatching { api.markRead(id) }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -195,7 +232,7 @@ class GroupViewModel(
                 _state.update { s ->
                     val held = s.messages.filterNot { it.index == event.message.index }
                     s.copy(
-                        messages = (held + event.message).sortedBy { it.index },
+                        messages = Groups.counted(s.messages, held + event.message, event.message),
                         // Whoever wrote is no longer reading it; what they were doing ends with the message.
                         reading = s.reading?.takeUnless { it.agentId == event.message.agentId },
                     )
@@ -229,14 +266,21 @@ class GroupViewModel(
         }
     }
 
-    fun send(text: String, onSent: () -> Unit) {
+    /** Says [text] in the channel, or with [inThread] in that thread; quoting and with files where those are set. */
+    fun send(text: String, inThread: Int? = null, onSent: () -> Unit) {
         val body = text.trim()
-        if (body.isEmpty() || _state.value.sending) return
+        val s0 = _state.value
+        if ((body.isEmpty() && s0.pending.isEmpty()) || s0.sending || s0.uploading) return
         viewModelScope.launch {
             _state.update { it.copy(sending = true) }
             try {
-                val said = api.send(id, body)
-                _state.update { s -> s.copy(messages = (s.messages.filterNot { it.index == said.index } + said).sortedBy { it.index }) }
+                val said = api.send(id, body, replyTo = s0.quoting?.index, attachmentIds = s0.pending.map { it.id }, parentIndex = inThread)
+                _state.update { s ->
+                    s.copy(
+                        messages = Groups.counted(s.messages, s.messages.filterNot { it.index == said.index } + said, said),
+                        quoting = null, pending = emptyList(),
+                    )
+                }
                 onSent()
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -265,6 +309,46 @@ class GroupViewModel(
         }
     }
 
+    fun openThread(root: Int?) = _state.update { it.copy(thread = root) }
+    fun quote(message: GroupMessage?) = _state.update { it.copy(quoting = message) }
+
+    /** Uploads a file for the next message; it is the channel's once that is sent. */
+    fun attach(filename: String, contentType: String, bytes: ByteArray, preview: String? = null) {
+        viewModelScope.launch {
+            _state.update { it.copy(uploading = true) }
+            runCatching { api.upload(id, filename, contentType, bytes) }
+                .onSuccess { kept -> _state.update { it.copy(pending = it.pending + kept, previews = if (preview == null) it.previews else it.previews + kept.associate { file -> file.id to preview }) } }
+                .onFailure { fail(it.message ?: "The file could not be uploaded.") }
+            _state.update { it.copy(uploading = false) }
+        }
+    }
+
+    fun unattach(attachmentId: String) {
+        _state.update { s -> s.copy(pending = s.pending.filterNot { it.id == attachmentId }) }
+        viewModelScope.launch { runCatching { api.discard(id, attachmentId) } }
+    }
+
+    fun attachmentUrl(attachmentId: String) = api.attachmentUrl(attachmentId)
+
+    /** Messages holding [query] in their words or their author; blank clears the search. */
+    fun search(query: String) {
+        val wanted = query.trim()
+        if (wanted.isEmpty()) {
+            _state.update { it.copy(found = null, searching = false) }
+            return
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(searching = true) }
+            runCatching { api.search(id, wanted) }
+                .onSuccess { hits -> _state.update { it.copy(found = hits, searching = false) } }
+                .onFailure { failure -> _state.update { it.copy(searching = false) }; fail(failure.message ?: "The search did not work.") }
+        }
+    }
+
+    fun setRepliesWakeAgents(on: Boolean) = change("The change") { api.setRepliesWakeAgents(id, on) }
+    fun setGroupMentionsAskAgents(on: Boolean) = change("The change") { api.setGroupMentionsAskAgents(id, on) }
+    fun linkToTracker(on: Boolean) = change("The change") { api.linkToTracker(id, on) }
+
     fun stop(agentId: String) {
         viewModelScope.launch { runCatching { api.stopAgent(id, agentId) }.onFailure { fail(it.message ?: "It could not be stopped.") } }
     }
@@ -273,10 +357,15 @@ class GroupViewModel(
     fun mentionable(search: String): List<Assignee> {
         val s = _state.value
         val wanted = search.lowercase()
-        return s.group?.members.orEmpty()
+        val members = s.group?.members.orEmpty()
             .filterNot { !it.agent && it.username == s.me }
             .filter { wanted.isEmpty() || it.mention.lowercase().contains(wanted) || it.name.lowercase().contains(wanted) }
             .map { Assignee(if (it.agent) "AGENT" else "USER", it.id, it.mention, if (it.name != it.mention) it.name else "", it.providerType) }
+        // @all and @online, with whom each reaches now, as the web's composer offers them.
+        val everyone = s.group?.groupMentions.orEmpty()
+            .filter { wanted.isEmpty() || it.word.startsWith(wanted) }
+            .map { Assignee("GROUP", it.word, it.word, Groups.reach(it), null) }
+        return everyone + members
     }
 
     fun loadCandidates() {

@@ -1,10 +1,12 @@
 package io.mszymanski.orknux.mobile.notify
 
 import io.mszymanski.orknux.mobile.core.OrknuxClient
+import io.mszymanski.orknux.mobile.chat.groupRoute
 import io.mszymanski.orknux.mobile.issue.issueRoute
 import io.mszymanski.orknux.mobile.task.taskRoute
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -22,6 +24,8 @@ data class BellItem(
     val says: String? = null,
     val at: String = "",
     val unread: Boolean = false,
+    /** Where a NOTE opens, as a path of the web: its chat, or its channel. */
+    val link: String? = null,
 ) {
     val number: Long get() = id.toLongOrNull() ?: 0
     val aboutTask: Boolean get() = taskId != null
@@ -32,9 +36,17 @@ class BellApi(private val client: OrknuxClient) {
     suspend fun recent(limit: Int): List<BellItem> = client.graphql(
         ListSerializer(BellItem.serializer()),
         "myNotifications",
-        "query (\$n: Int) { myNotifications(limit: \$n) { id workspaceId issueNumber issueTitle taskId taskTitle kind actor says at unread } }",
+        "query (\$n: Int) { myNotifications(limit: \$n) { id workspaceId issueNumber issueTitle taskId taskTitle kind actor says at unread link } }",
         buildJsonObject { put("n", limit) },
     )
+
+    /** One has been opened; the rest stay waiting. From server 1.8.0. */
+    suspend fun read(id: String): Boolean = client.graphql(
+        Boolean.serializer(), "readMyNotification", "mutation (\$id: ID!) { readMyNotification(id: \$id) }", buildJsonObject { put("id", id) },
+    )
+
+    /** All of them seen; answers how many that was. */
+    suspend fun readAll(): Int = client.graphql(Int.serializer(), "readMyNotifications", "mutation { readMyNotifications }")
 }
 
 /**
@@ -53,6 +65,7 @@ object Bell {
         "LINKED" to "Linked",
         "TASK_WAITING" to "A task needs you",
         "TASK_FINISHED" to "A task finished",
+        "NOTE" to "A note for you",
     )
 
     /** How much of what was said a notification carries, as the bell cuts it. */
@@ -73,7 +86,11 @@ object Bell {
     /** What happened and to what: "New comment · #12 Login fails". */
     fun title(item: BellItem): String {
         val what = SAYS[item.kind] ?: item.kind.lowercase().replace('_', ' ').replaceFirstChar(Char::uppercase)
-        val subject = if (item.aboutTask) item.taskTitle.orEmpty() else "#${item.issueNumber} ${item.issueTitle.orEmpty()}".trim()
+        val subject = when {
+            item.aboutTask -> item.taskTitle.orEmpty()
+            item.issueNumber != null -> "#${item.issueNumber} ${item.issueTitle.orEmpty()}".trim()
+            else -> ""
+        }
         return if (subject.isBlank()) what else "$what · $subject"
     }
 
@@ -86,6 +103,7 @@ object Bell {
             item.kind == "STATUS" && said != null -> "${item.actor} moved it to ${said.lowercase().replace('_', ' ')}"
             item.kind == "LINKED" -> "${item.actor}: this ${relation(item.says) ?: "was linked"}"
             item.kind == "TASK_FINISHED" && said != null -> said
+            item.kind == "NOTE" && said != null -> "${item.actor}: $said"
             else -> item.actor
         }
     }
@@ -106,14 +124,34 @@ object Bell {
 
     /** Where the app draws it: the issue, or the task. */
     fun route(item: BellItem): String? = when {
+        item.link != null -> linkRoute(item.workspaceId, item.link)
         item.aboutTask -> item.taskId?.takeIf { it.isNotBlank() }?.let(::taskRoute)
         item.issueNumber != null && item.workspaceId.isNotBlank() -> issueRoute(item.workspaceId, item.issueNumber)
         else -> null
     }
 
+    /** The app's screen for a link of the web: a chat, a channel, a task or an issue. */
+    fun linkRoute(workspaceId: String, link: String): String? {
+        val path = link.substringBefore('?').substringBefore('#').trim('/')
+        GROUP.matchEntire(path)?.let { return groupRoute(it.groupValues[1]) }
+        CHAT.matchEntire(path)?.let { return if (workspaceId.isBlank()) null else "chat/$workspaceId/${it.groupValues[1]}" }
+        ISSUE.matchEntire(path)?.let { return issueRoute(it.groupValues[1], it.groupValues[2].toInt()) }
+        TASK.matchEntire(path)?.let { return taskRoute(it.groupValues[1]) }
+        return null
+    }
+
+    private val GROUP = Regex("""chat/group/([\w-]+)""")
+    private val CHAT = Regex("""chat/([\w-]+)""")
+    private val ISSUE = Regex("""workspace/([\w-]+)/issues/(\d{1,9})""")
+    private val TASK = Regex("""workspace/[\w-]+/tasks/([\w-]+)""")
+
+    /** Whether it is news from a chat or a channel, as the web's chat page lists them. */
+    fun fromChats(item: BellItem): Boolean = item.link?.startsWith("/chat") == true || item.kind == "NOTE"
+
     /** The page the web draws it on, with what the phone has not. */
     fun address(base: String, item: BellItem): String {
         val root = base.trimEnd('/')
+        if (item.link != null) return root + "/" + item.link.trimStart('/')
         return if (item.aboutTask) "$root/workspace/${item.workspaceId}/tasks/${item.taskId}"
         else "$root/workspace/${item.workspaceId}/issues/${item.issueNumber}"
     }

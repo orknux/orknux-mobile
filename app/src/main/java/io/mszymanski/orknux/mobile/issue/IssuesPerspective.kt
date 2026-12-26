@@ -206,6 +206,7 @@ private fun IssueListScreen(model: IssuesViewModel, onOpen: (String, Int) -> Uni
         }
         if (state.statuses.isNotEmpty()) {
             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (state.projects.size > 1) item(key = "project") { ProjectFilter(state.projects, state.project, model::chooseProject) }
                 item(key = "all") { FilterChip("All", state.status == null) { model.chooseStatus(null) } }
                 items(state.statuses, key = { it.key }) { status ->
                     FilterChip(status.label, state.status == status.key, Issues.colour(status)) { model.chooseStatus(status.key) }
@@ -222,6 +223,7 @@ private fun IssueListScreen(model: IssuesViewModel, onOpen: (String, Int) -> Uni
                 issues == null -> Centred(if (state.error == null) "Loading…" else "")
                 issues.isEmpty() && state.query.isNotBlank() -> Centred("No issue holds those words.")
                 issues.isEmpty() && state.status != null -> Centred("No issue is in that state.")
+                issues.isEmpty() && state.project != null -> Centred("Nothing is wrong in this project. The + below files an issue in it.")
                 issues.isEmpty() -> Centred("Nothing is wrong yet. The + below files an issue.")
                 else -> LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 84.dp)) {
                     items(issues, key = { it.id }) { issue ->
@@ -259,6 +261,19 @@ internal fun FilterChip(label: String, selected: Boolean, dot: Color? = null, on
     }
 }
 
+/** Which project's issues are listed: every one, or one of them. */
+@Composable
+private fun ProjectFilter(projects: List<IssueProject>, chosen: String?, onChoose: (String?) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        FilterChip((projects.firstOrNull { it.id == chosen }?.key ?: "All projects") + " ▾", chosen != null) { open = true }
+        DropdownMenu(open, { open = false }, containerColor = Ork.surfaceRaised) {
+            DropdownMenuItem({ Text("All projects") }, { open = false; onChoose(null) })
+            projects.forEach { one -> DropdownMenuItem({ Text("${one.key} · ${one.name}") }, { open = false; onChoose(one.id) }) }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun IssueRow(issue: Issue, statuses: List<IssueStatus>, onOpen: () -> Unit) {
@@ -273,7 +288,7 @@ private fun IssueRow(issue: Issue, statuses: List<IssueStatus>, onOpen: () -> Un
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 StatusBadge(status, issue.status)
                 Text(
-                    listOfNotNull("#${issue.number}", issue.type?.name, issue.assignee?.name, Feeds.shortAge(issue.lastModifiedAt).takeIf { it.isNotEmpty() })
+                    listOfNotNull(issue.reference, issue.type?.name, issue.assignee?.name, Feeds.shortAge(issue.lastModifiedAt).takeIf { it.isNotEmpty() })
                         .joinToString(" · "),
                     Modifier.align(Alignment.CenterVertically),
                     style = MonoLabel,
@@ -335,8 +350,9 @@ private fun IssueScreen(model: IssueViewModel, client: OrknuxClient, onIssue: (I
     var removing by remember { mutableStateOf<IssueComment?>(null) }
     val issue = state.issue
     val links = rememberSafeUriHandler()
+    val appLinks = io.mszymanski.orknux.mobile.chat.rememberAppUriHandler()
     Column(Modifier.fillMaxSize().imePadding()) {
-        TopBar(issue?.let { "#${it.number}" } ?: "Issue", onBack) {
+        TopBar(issue?.reference ?: "Issue", onBack) {
             if (issue != null) {
                 OrkIconButton(
                     if (state.watching) OrkIcons.Eye else OrkIcons.EyeOff,
@@ -371,6 +387,7 @@ private fun IssueScreen(model: IssueViewModel, client: OrknuxClient, onIssue: (I
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         StatusPicker(state.statuses, issue.status, !state.busy, model::setStatus)
                         TypePicker(state.types, issue.type, !state.busy, model::setType)
+                        ProjectPicker(state.projects, issue.project, !state.busy, model::moveTo)
                         Field(issue.assignee?.name ?: "No one", "Assignee", enabled = !state.busy) { model.findAssignees(""); assigning = true }
                     }
                 }
@@ -432,7 +449,7 @@ private fun IssueScreen(model: IssueViewModel, client: OrknuxClient, onIssue: (I
                         Section("Links") {
                             issue.links.forEach { link ->
                                 Row(
-                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(Ork.radius6)).clickable { links.openUri(link.url) }.padding(vertical = 8.dp),
+                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(Ork.radius6)).clickable { appLinks.openUri(link.url) }.padding(vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
@@ -452,8 +469,12 @@ private fun IssueScreen(model: IssueViewModel, client: OrknuxClient, onIssue: (I
                     }
                 }
                 item(key = "comments-label") { SectionLabel(if (issue.comments.isEmpty()) "No comments yet" else "Comments") }
-                items(issue.comments, key = { "c" + it.id }) { comment ->
-                    Comment(comment, client.base, model.workspaceId, state.mentionable, onIssue, onRemove = if (comment.mayRemove) ({ removing = comment }) else null)
+                // What changed, in time with what was said, as the web's issue page draws it.
+                items(Issues.timeline(issue.comments, state.history), key = { m -> m.comment?.let { "c" + it.id } ?: ("e" + m.event?.id) }) { moment ->
+                    val comment = moment.comment
+                    if (comment != null) {
+                        Comment(comment, client.base, model.workspaceId, state.mentionable, onIssue, onRemove = if (comment.mayRemove) ({ removing = comment }) else null)
+                    } else moment.event?.let { event -> Change(event, state.statuses) }
                 }
             }
         }
@@ -556,6 +577,38 @@ private fun TypePicker(types: List<IssueType>, type: IssueType?, enabled: Boolea
                     text = { Text(one.name) },
                     trailingIcon = { if (one.id == type?.id) Icon(OrkIcons.Check, "Current", Modifier.size(14.dp), tint = Ork.accent) },
                     onClick = { open = false; if (one.id != type?.id) onPick(one.id) },
+                )
+            }
+        }
+    }
+}
+
+/** A change between the comments: a dot, the sentence, and when. */
+@Composable
+private fun Change(event: IssueEvent, statuses: List<IssueStatus>) {
+    Row(Modifier.fillMaxWidth().padding(start = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(Modifier.padding(top = 6.dp).size(6.dp).clip(CircleShape).background(Ork.textMuted))
+        Text(
+            listOfNotNull(Issues.said(event, statuses), Issues.ago(event.at)).joinToString(" · "),
+            style = MaterialTheme.typography.bodySmall,
+            color = Ork.textSecondary,
+        )
+    }
+}
+
+/** Which project it is in; moving it keeps its number. Drawn only where the server has projects. */
+@Composable
+private fun ProjectPicker(projects: List<IssueProject>, project: IssueProjectRef?, enabled: Boolean, onPick: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    if (project == null) return
+    Box {
+        Field("${project.key} · ${project.name}", "Project", enabled = enabled && projects.size > 1) { open = true }
+        DropdownMenu(open, { open = false }, containerColor = Ork.surfaceRaised) {
+            projects.forEach { one ->
+                DropdownMenuItem(
+                    text = { Text("${one.key} · ${one.name}") },
+                    trailingIcon = { if (one.id == project.id) Icon(OrkIcons.Check, "Current", Modifier.size(14.dp), tint = Ork.accent) },
+                    onClick = { open = false; if (one.id != project.id) onPick(one.id) },
                 )
             }
         }
@@ -763,6 +816,55 @@ object Issues {
         "AGENT" -> listOf("Agent", one.hint).filter(String::isNotBlank).distinct().joinToString(" · ")
         "MODEL" -> listOf("Model", one.hint).filter(String::isNotBlank).distinct().joinToString(" · ")
         else -> one.hint
+    }
+
+    /** What is drawn among the comments: the changes, not the comments the history also holds. */
+    private val TIMELINE = setOf("STATUS", "TYPE", "PROJECT", "LABEL", "ASSIGNEE", "OBSERVER", "LINK", "COMMENT_REMOVED")
+
+    /** A comment, or a change made between comments. */
+    data class Moment(val at: String, val comment: IssueComment? = null, val event: IssueEvent? = null)
+
+    /**
+     * The comments and the changes as one list, oldest first, as the web's issue page draws them. A comment and a
+     * change at the same moment keep the comment first: what was said is what the change answered.
+     */
+    fun timeline(comments: List<IssueComment>, history: IssueHistory?): List<Moment> {
+        val said = comments.map { Moment(it.createdAt, comment = it) }
+        val changed = history?.entries.orEmpty().filter { it.kind in TIMELINE }.map { Moment(it.at, event = it) }
+        return (said + changed).sortedWith(compareBy<Moment> { instant(it.at) }.thenBy { if (it.comment != null) 0 else 1 })
+    }
+
+    private fun instant(iso: String): java.time.Instant =
+        runCatching { java.time.OffsetDateTime.parse(iso).toInstant() }.getOrDefault(java.time.Instant.EPOCH)
+
+    /** One change as a sentence, in the web's words. Statuses are held by key, and read as what they are called today. */
+    fun said(event: IssueEvent, statuses: List<IssueStatus>): String {
+        val who = event.actor
+        fun status(key: String?) = key?.let { k -> statuses.firstOrNull { it.key == k }?.label ?: spoken(k) } ?: "nothing"
+        fun linked(text: String?): String {
+            val (kind, issue) = text?.trim()?.split(' ', limit = 2)?.takeIf { it.size == 2 } ?: return text.orEmpty()
+            return "${relation(kind)} $issue"
+        }
+        return when (event.kind) {
+            "OPENED" -> "$who opened this issue"
+            "STATUS" -> "$who changed the status from ${status(event.was)} to ${status(event.became)}"
+            "TYPE" -> when {
+                event.was == null -> "$who filed this as a ${event.became}"
+                event.became == null -> "$who took the type ${event.was} off"
+                else -> "$who changed the type from ${event.was} to ${event.became}"
+            }
+            "PROJECT" -> "$who moved this from project ${event.was} to ${event.became}"
+            "LABEL" -> if (event.became != null) "$who added the label ${event.became}" else "$who removed the label ${event.was}"
+            "ASSIGNEE" -> when {
+                event.was == null -> "$who assigned this to ${event.became}"
+                event.became == null -> "$who took this away from ${event.was}"
+                else -> "$who handed this from ${event.was} to ${event.became}"
+            }
+            "OBSERVER" -> if (event.became != null) "$who added ${event.became} as an observer" else "$who took ${event.was} off the observers"
+            "LINK" -> if (event.became != null) "$who recorded that this ${linked(event.became)}" else "$who took off: this ${linked(event.was)}"
+            "COMMENT_REMOVED" -> if (event.was == who) "$who removed a comment they wrote" else "$who removed a comment by ${event.was}"
+            else -> "$who commented"
+        }
     }
 
     /** The page the web draws it on, with what the phone has not: files, history, moving it. */

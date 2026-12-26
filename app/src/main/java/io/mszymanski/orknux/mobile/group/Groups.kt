@@ -12,6 +12,11 @@ sealed interface GroupLine {
         override val key: String get() = "n${notice.id}"
     }
 
+    /** Above the first of the messages that arrived since the reader last looked, for the visit. */
+    data class Unread(val count: Int) : GroupLine {
+        override val key: String get() = "unread"
+    }
+
     /** Said about an agent and not a message - passed, stopped, failed, held - drawn after the message it followed. */
     data class Noted(val id: Long, val after: Int, val text: String) : GroupLine {
         override val key: String get() = "x$id"
@@ -52,6 +57,47 @@ object Groups {
     }
 
     /** Messages with the notices before the message of their index and the notes after the one they followed; the rest at the end. */
+    /** [lines] with the new-messages line above the message at [from], the first unread; as they were without one. */
+    fun withUnread(lines: List<GroupLine>, from: Int?, count: Int): List<GroupLine> {
+        if (from == null || count <= 0) return lines
+        val at = lines.indexOfFirst { it is GroupLine.Said && it.message.index == from }
+        if (at < 0) return lines
+        return lines.subList(0, at) + GroupLine.Unread(count) + lines.subList(at, lines.size)
+    }
+
+    /**
+     * [messages] with [said] among them, its thread's opener counting one more reply where [said] is a reply new
+     * here: the server counts a thread's replies only when asked, and leaves a page to count what arrives.
+     */
+    fun counted(before: List<GroupMessage>, messages: List<GroupMessage>, said: GroupMessage): List<GroupMessage> {
+        val root = said.parentIndex
+        val fresh = before.none { it.index == said.index }
+        return messages.sortedBy { it.index }.map { if (fresh && root != null && it.index == root) it.copy(replyCount = it.replyCount + 1) else it }
+    }
+
+    /** A quoted message as a line of plain words: its markdown's marks dropped, its lines run together. */
+    fun quoted(text: String): String = text
+        .replace(Regex("```[\\s\\S]*?```"), " ")
+        .replace(Regex("!?\\[([^\\]]*)]\\([^)]*\\)"), "$1")
+        .replace(Regex("(?m)^\\s{0,3}(#{1,6}|>|[-*+]|\\d+[.)])\\s+"), "")
+        .replace(Regex("[*~`]+"), "")
+        .replace(Regex("\\s+"), " ")
+        .trim()
+
+    /** The words after @ a channel's messages mark: its members, and @all and @online where it has them. */
+    fun mentionWords(group: GroupChat?): List<String> =
+        group?.members.orEmpty().map { it.mention }.filter { it.isNotBlank() } + group?.groupMentions.orEmpty().map { it.word }
+
+    /** Who @all or @online reaches now, as the composer says it: "3 people and 2 agents". */
+    fun reach(mention: GroupMentionReach): String {
+        fun many(n: Int, one: String) = if (n == 1) "1 $one" else "$n ${one}s"
+        val parts = listOfNotNull(
+            many(mention.people, "person").replace("persons", "people").takeIf { mention.people > 0 },
+            many(mention.agents, "agent").takeIf { mention.agents > 0 },
+        )
+        return if (parts.isEmpty()) "nobody now" else parts.joinToString(" and ")
+    }
+
     fun timeline(messages: List<GroupMessage>, notices: List<GroupNotice>, notes: List<GroupLine.Noted> = emptyList()): List<GroupLine> {
         val happened = notices.sortedWith(compareBy<GroupNotice> { it.index }.thenBy { it.id.toLongOrNull() ?: 0L })
         val lines = mutableListOf<GroupLine>()

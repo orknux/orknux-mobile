@@ -4,6 +4,14 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -84,6 +92,20 @@ internal fun rememberSafeUriHandler(): UriHandler {
     }
 }
 
+/** Opens a link of this server's issues, tasks and channels in the app, and anything else as [rememberSafeUriHandler] does. */
+@Composable
+internal fun rememberAppUriHandler(): UriHandler {
+    val web = rememberSafeUriHandler()
+    val inApp = io.mszymanski.orknux.mobile.shell.LocalInApp.current
+    return remember(web, inApp) {
+        object : UriHandler {
+            override fun openUri(uri: String) {
+                if (!inApp(uri)) web.openUri(uri)
+            }
+        }
+    }
+}
+
 /** What a model writes is rendered markdown, not text; see [MarkdownPrep] for what is taken out first. */
 @Composable
 fun MarkdownText(
@@ -95,13 +117,15 @@ fun MarkdownText(
     onIssue: ((Int) -> Unit)? = null,
     /** Names `@` marks as mentions, as an issue's thread marks them. */
     mentions: List<String> = emptyList(),
+    /** The reader's own mention, set apart from the others. */
+    mine: String? = null,
 ) {
     val body = TextStyle(fontFamily = GeistSans, fontSize = 15.sp, lineHeight = 23.sp, color = Ork.textBody)
     val code = TextStyle(fontFamily = JetBrainsMono, fontSize = 13.sp, lineHeight = 19.sp, color = Ork.textBody)
-    val prepared = remember(markdown, base, workspace, mentions) { MarkdownPrep.prepare(markdown, base, workspace, mentions) }
+    val prepared = remember(markdown, base, workspace, mentions, mine) { MarkdownPrep.prepare(markdown, base, workspace, mentions, mine) }
     // Code coloured by its language, as the web's highlight.js does; the app is dark only.
     val highlights = remember { Highlights.Builder().theme(SyntaxThemes.atom(darkMode = true)) }
-    val web = rememberSafeUriHandler()
+    val web = rememberAppUriHandler()
     val links = remember(web, base, workspace, onIssue) {
         if (workspace == null || onIssue == null) web
         else object : UriHandler {
@@ -114,8 +138,11 @@ fun MarkdownText(
         }
     }
     CompositionLocalProvider(LocalUriHandler provides links) {
+        // Laid out at its full height at once, not a frame later: a conversation opened at a given line stays at
+        // it, rather than being pushed about as each message grows. A message is short; parsing it costs little.
+        val parsed = com.mikepenz.markdown.model.rememberMarkdownState(prepared, immediate = true)
         Markdown(
-            prepared,
+            parsed,
             modifier = modifier,
             colors = markdownColor(
                 text = Ork.textBody,
@@ -208,12 +235,15 @@ fun AttachmentRow(attachments: List<Attachment>, attachmentUrl: (String) -> Stri
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         attachments.forEach { file ->
             if (file.isPicture) {
+                var shown by remember { mutableStateOf(false) }
                 AsyncImage(
                     model = attachmentUrl(file.id),
                     contentDescription = file.filename,
                     contentScale = ContentScale.Fit,
-                    modifier = Modifier.widthIn(max = 280.dp).heightIn(max = 280.dp).clip(RoundedCornerShape(Ork.radius8)),
+                    modifier = Modifier.widthIn(max = 280.dp).heightIn(max = 280.dp).clip(RoundedCornerShape(Ork.radius8))
+                        .clickable(onClickLabel = "Show ${file.filename.ifBlank { "the picture" }}") { shown = true },
                 )
+                if (shown) PicturePreview(file, attachmentUrl(file.id), onOpen = opener?.let { { it.open(file) } }) { shown = false }
             } else {
                 Row(
                     Modifier.clip(RoundedCornerShape(Ork.radius6)).background(Ork.surfaceRaised)
@@ -229,6 +259,55 @@ fun AttachmentRow(attachments: List<Attachment>, attachmentUrl: (String) -> Stri
                     }
                     Text(file.filename.ifBlank { "File" }, style = MaterialTheme.typography.bodySmall, color = Ork.textBody, maxLines = 1)
                 }
+            }
+        }
+    }
+}
+
+/** A picture of a message on the whole screen: pinched to zoom, dragged when zoomed, closed by a tap or Back. */
+@Composable
+fun PicturePreview(file: Attachment, url: String, onOpen: (() -> Unit)?, onClose: () -> Unit) {
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onClose,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        var scale by remember { mutableStateOf(1f) }
+        var offset by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+        Box(
+            Modifier.fillMaxWidth().fillMaxHeight().background(Color.Black)
+                .pointerInput(Unit) {
+                    detectTransformGestures { _, pan, zoom, _ ->
+                        scale = (scale * zoom).coerceIn(1f, 6f)
+                        offset = if (scale == 1f) androidx.compose.ui.geometry.Offset.Zero else offset + pan
+                    }
+                }
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onDoubleTap = { scale = if (scale > 1f) 1f else 2.5f; offset = androidx.compose.ui.geometry.Offset.Zero },
+                        onTap = { onClose() },
+                    )
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            AsyncImage(
+                model = url,
+                contentDescription = file.filename,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxWidth().fillMaxHeight()
+                    .graphicsLayer(scaleX = scale, scaleY = scale, translationX = offset.x, translationY = offset.y),
+            )
+            Row(
+                Modifier.align(Alignment.TopStart).fillMaxWidth().background(Color.Black.copy(alpha = 0.55f))
+                    .statusBarsPadding().padding(horizontal = 4.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClose) { Icon(OrkIcons.Close, "Close", Modifier.size(20.dp), tint = Color.White) }
+                Text(
+                    file.filename.ifBlank { "Picture" }, Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodyMedium, color = Color.White, maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                )
+                onOpen?.let { open -> TextButton(open) { Text("Open", color = Color.White) } }
             }
         }
     }

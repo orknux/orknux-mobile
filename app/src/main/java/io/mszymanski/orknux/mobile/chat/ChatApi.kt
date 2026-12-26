@@ -65,6 +65,17 @@ class ChatApi(private val client: OrknuxClient) {
         buildJsonObject { put("w", workspaceId) },
     )
 
+    /** Whether the server is 1.8 or newer: it says which chats are being answered, and keeps a notification list. */
+    suspend fun since180(): Boolean = ServerFeatures.v170(client) && ServerFeatures.v180(client)
+
+    /** The caller's chats in [workspaceId] with a turn being answered now; empty from a server older than 1.8. */
+    suspend fun answering(workspaceId: String): Set<String> {
+        if (!since180()) return emptySet()
+        return client.graphql(
+            ListSerializer(String.serializer()), "chatsAnswering", "query (\$w: ID!) { chatsAnswering(workspaceId: \$w) }", buildJsonObject { put("w", workspaceId) },
+        ).toSet()
+    }
+
     suspend fun session(id: String): ChatSession? {
         val data = client.graphqlData(
             "query (\$id: ID!) { chatSession(id: \$id) { ${sessionFields()} } }",

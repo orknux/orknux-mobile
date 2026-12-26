@@ -141,4 +141,10 @@ class VoiceLogicTest {
         assertEquals("Checking your decks.\n\n You have three.", heard.last())
         assertEquals("Checking your decks.\n\n You have three.", turn.text())
     }
+
+    @Test
+    fun aDictatedMessageIsRunningText() {
+        assertEquals("Ship it once the billing fix is in. Then tell Ben.", runningText(" Ship it once the billing fix is in.\n Then tell Ben.\n"))
+        assertEquals("", runningText("  \n "))
+    }
 }

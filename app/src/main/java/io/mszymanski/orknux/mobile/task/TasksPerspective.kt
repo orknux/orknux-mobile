@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -177,7 +179,12 @@ private fun TaskListScreen(model: TasksViewModel, onOpen: (String) -> Unit, onPe
             OrkField(state.query, model::search, "Search tasks…", leading = OrkIcons.Search)
             state.error?.let { Banner(it) }
         }
-        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        val chips = rememberLazyListState()
+        val narrowable = state.since180 && !state.doers.isNullOrEmpty()
+        // The agent chip arrives after the rest: brought into view rather than left off to the left.
+        LaunchedEffect(narrowable) { if (narrowable) chips.scrollToItem(0) }
+        LazyRow(state = chips, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (state.since180 && !state.doers.isNullOrEmpty()) item(key = "agent") { AgentFilter(state.doers!!, state.agentId, model::chooseAgent) }
             item(key = "all") { FilterChip("All", state.status == null) { model.chooseStatus(null) } }
             items(FILTERS, key = { it.name }) { status ->
                 FilterChip(Tasks.label(status), state.status == status, Tasks.colour(status)) { model.chooseStatus(status) }
@@ -190,6 +197,7 @@ private fun TaskListScreen(model: TasksViewModel, onOpen: (String) -> Unit, onPe
             when {
                 tasks == null -> Centred(if (state.error == null) "Loading…" else "")
                 tasks.isEmpty() && state.query.isNotBlank() -> Centred("No task is called that.")
+                tasks.isEmpty() && state.agentId != null -> Centred("This agent has no such task.")
                 tasks.isEmpty() && state.status != null -> Centred("No task is ${Tasks.label(state.status!!).lowercase()}.")
                 tasks.isEmpty() -> Centred("No agent has been set a task here yet. The + below sets one.")
                 else -> LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 84.dp)) {
@@ -233,6 +241,38 @@ internal fun TaskRow(task: OrkTask, padding: PaddingValues = PaddingValues(horiz
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            if (task.live) {
+                task.paused?.let { Text(it.reason, style = MaterialTheme.typography.bodySmall, color = Ork.amber, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                Tasks.queued(task)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Ork.textMuted, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                if (task.paused == null) Tasks.doing(task)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Ork.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            }
+            Progress(task)
+        }
+    }
+}
+
+/** The agent's estimate of how far it has got, as the web's bar beside a task: percent, and time left while it works. */
+@Composable
+internal fun Progress(task: OrkTask) {
+    val percent = task.progressPercent ?: return
+    Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.width(96.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Ork.border)) {
+            Box(Modifier.fillMaxHeight().fillMaxWidth(percent.coerceIn(0, 100) / 100f).background(Ork.accent))
+        }
+        Text("$percent%", style = MonoLabel, color = Ork.textSecondary)
+        Tasks.left(task)?.let { Text(it, style = MonoLabel, color = Ork.textMuted) }
+    }
+}
+
+/** "Any agent ▾": the list narrowed to one agent's tasks. */
+@Composable
+private fun AgentFilter(agents: List<io.mszymanski.orknux.mobile.agent.AgentSummary>, chosen: String?, onChoose: (String?) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        FilterChip((agents.firstOrNull { it.id == chosen }?.name ?: "Any agent") + " ▾", chosen != null) { open = true }
+        DropdownMenu(open, { open = false }, containerColor = Ork.surfaceRaised) {
+            DropdownMenuItem({ Text("Any agent") }, { open = false; onChoose(null) })
+            agents.forEach { agent -> DropdownMenuItem({ Text(agent.name) }, { open = false; onChoose(agent.id) }) }
         }
     }
 }
@@ -367,6 +407,15 @@ private fun TaskScreen(
                             color = Ork.textMuted,
                         )
                         state.spent?.let { Text(it, style = MonoLabel, color = Ork.textMuted) }
+                        if (task.live) {
+                            task.paused?.let { Text("Paused - ${it.reason}", style = MaterialTheme.typography.bodyMedium, color = Ork.amber) }
+                            Tasks.queued(task)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Ork.textSecondary) }
+                        }
+                        Progress(task)
+                        task.progressNote?.takeIf { it.isNotBlank() && task.progressPercent != null }?.let {
+                            Text(it, style = MaterialTheme.typography.bodySmall, color = Ork.textSecondary)
+                        }
+                        if (task.live && task.paused == null) Tasks.doing(task)?.let { Text("Now: $it", style = MaterialTheme.typography.bodySmall, color = Ork.textSecondary, maxLines = 3, overflow = TextOverflow.Ellipsis) }
                         task.endedBecause?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Ork.textSecondary) }
                     }
                 }
@@ -624,6 +673,44 @@ object Tasks {
         seconds < 3600 -> "${seconds / 60}m"
         seconds % 3600 / 60 == 0 -> "${seconds / 3600}h"
         else -> "${seconds / 3600}h ${seconds % 3600 / 60}m"
+    }
+
+    /** "about 12 min left", "about 2 hr left" or "overdue", while it works and has said when it expects to finish. */
+    fun left(task: OrkTask, now: java.time.Instant = java.time.Instant.now()): String? {
+        if (task.status != TaskStatus.RUNNING && task.status != TaskStatus.QUEUED) return null
+        val end = task.expectedFinishAt?.let { runCatching { java.time.OffsetDateTime.parse(it).toInstant() }.getOrNull() } ?: return null
+        val minutes = Math.ceil((end.toEpochMilli() - now.toEpochMilli()) / 60_000.0).toLong()
+        return when {
+            minutes <= 0 -> "overdue"
+            minutes < 60 -> "about $minutes min left"
+            else -> "about ${Math.ceil(minutes / 60.0).toLong()} hr left"
+        }
+    }
+
+    /** Where a queued task stands while it waits for a place: "2nd in line - every agent turn is taken". */
+    fun queued(task: OrkTask): String? {
+        if (task.status != TaskStatus.QUEUED) return null
+        val place = task.queuePosition?.let { "${ordinal(it)} in line" }
+        return listOfNotNull(place, task.queuedBecause?.takeIf { it.isNotBlank() }).joinToString(" - ").ifEmpty { null }
+    }
+
+    private fun ordinal(n: Int): String = "$n" + when {
+        n % 100 in 11..13 -> "th"
+        n % 10 == 1 -> "st"
+        n % 10 == 2 -> "nd"
+        n % 10 == 3 -> "rd"
+        else -> "th"
+    }
+
+    /** What a working task is doing now: the newest line of its session, as an issue's task list shows it. */
+    fun doing(task: OrkTask): String? {
+        val last = task.lastActivity ?: return null
+        val text = last.text?.lines()?.firstOrNull { it.isNotBlank() }?.trim()
+        return when {
+            last.kind == "TOOL" -> listOfNotNull("Calling ${last.actor}", text).joinToString(": ")
+            text != null -> "${last.actor}: $text"
+            else -> null
+        }
     }
 
     /** "Handover summariser · 40/40 turns · 0s of 2h · started 4min ago", as the web's line under the title. */

@@ -4,6 +4,9 @@ import io.mszymanski.orknux.mobile.core.OrknuxClient
 import io.mszymanski.orknux.mobile.core.OrknuxJson
 import io.mszymanski.orknux.mobile.core.ServerFeatures
 import io.mszymanski.orknux.mobile.core.SseFrame
+import io.mszymanski.orknux.mobile.group.GroupFrames.stringIds
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.RequestBody.Companion.toRequestBody
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
@@ -57,7 +60,39 @@ data class GroupChat(
     val mayDelete: Boolean = false,
     /** Between two people rather than a channel; its title is then the other person's name. */
     val direct: Boolean = false,
+    /** Whether a person's reply to an agent's message asks it to answer. From 1.8.0; on unless the channel says not. */
+    val repliesWakeAgents: Boolean = true,
+    /** Whether @all and @online ask the agents too. From 1.8.0; off unless the channel says so. */
+    val groupMentionsAskAgents: Boolean = false,
+    /** What @all and @online reach now, the reader not counted. From 1.8.0; empty in a direct conversation. */
+    val groupMentions: List<GroupMentionReach> = emptyList(),
+    /** Whether the tracker posts a line here for a claim, a filing and a status change. From 1.8.0. */
+    val trackerLinked: Boolean = false,
 )
+
+/** What @all or @online reaches in a channel now. */
+@Serializable
+data class GroupMentionReach(val mention: String, val people: Int = 0, val agents: Int = 0) {
+    /** What follows @: all, online. */
+    val word: String get() = mention.lowercase()
+}
+
+/** The message a reply quotes, as it was when answered. */
+@Serializable
+data class GroupQuote(
+    val index: Int,
+    val username: String? = null,
+    val agentId: String? = null,
+    val authorName: String = "",
+    /** Cut to a few lines; null where the original is deleted. */
+    val text: String? = null,
+    val at: String? = null,
+    val deleted: Boolean = false,
+)
+
+/** One member @all or @online reached when it was said. */
+@Serializable
+data class GroupReached(val kind: String = "PERSON", val username: String? = null, val agentId: String? = null, val name: String = "")
 
 /** One emoji one member put on a message. */
 @Serializable
@@ -80,7 +115,20 @@ data class GroupMessage(
     val authorName: String = "",
     val at: String? = null,
     val reactions: List<GroupReaction> = emptyList(),
-)
+    /** The message it answers by quoting it. From 1.8.0. */
+    val quote: GroupQuote? = null,
+    /** The pictures and files it came with. From 1.8.0. */
+    val attachments: List<io.mszymanski.orknux.mobile.chat.Attachment> = emptyList(),
+    /** ALL or ONLINE where it said @all or @online. From 1.8.0. */
+    val groupMention: String? = null,
+    val reached: List<GroupReached> = emptyList(),
+    /** In a thread: the index of the message that opened it; null for a message of the channel itself. From 1.8.0. */
+    val parentIndex: Int? = null,
+    /** How many replies are in the thread it opened. From 1.8.0. */
+    val replyCount: Int = 0,
+) {
+    val inThread: Boolean get() = parentIndex != null
+}
 
 /** Something that happened in a channel - somebody added, a rename - drawn before the message of [index]. */
 @Serializable
@@ -145,6 +193,9 @@ sealed interface GroupEvent {
 
 private const val MEMBER_BASE = "id kind username agentId name replies mention"
 private const val GROUP_BASE = "id workspaceId title createdBy createdAt lastMessageAt unreadCount mayDelete direct"
+private const val GROUP_180 = "repliesWakeAgents groupMentionsAskAgents groupMentions { mention people agents } trackerLinked"
+private const val MESSAGE_180 = "quote { index username agentId authorName text at deleted } attachments { id filename contentType sizeBytes } " +
+    "groupMention reached { kind username agentId name } parentIndex replyCount"
 private const val MESSAGE_BASE = "index content username agentId authorName at"
 private const val REACTION_FIELDS = "emoji kind username agentId name at"
 private const val NOTICE_FIELDS = "id index kind actorUsername actorName people agents detail at text"
@@ -154,10 +205,17 @@ class GroupApi(private val client: OrknuxClient) {
     /** Reactions, read receipts and agents' marks: a server from 1.7.0. */
     suspend fun since170(): Boolean = ServerFeatures.v170(client)
 
-    private suspend fun groupFields() =
-        "$GROUP_BASE members { $MEMBER_BASE${if (since170()) " providerType" else ""} }"
+    /** Threads, quotes, files, @all and @online, search and the channel's own settings: a server from 1.8.0. */
+    suspend fun since180(): Boolean = since170() && ServerFeatures.v180(client)
 
-    private suspend fun messageFields() = if (since170()) "$MESSAGE_BASE reactions { $REACTION_FIELDS }" else MESSAGE_BASE
+    private suspend fun groupFields() =
+        "$GROUP_BASE${if (since180()) " $GROUP_180" else ""} members { $MEMBER_BASE${if (since170()) " providerType" else ""} }"
+
+    private suspend fun messageFields() = buildString {
+        append(MESSAGE_BASE)
+        if (since170()) append(" reactions { $REACTION_FIELDS }")
+        if (since180()) append(" $MESSAGE_180")
+    }
 
     private suspend fun <T> ask(serializer: KSerializer<T>, field: String, query: String, vars: JsonObject = JsonObject(emptyMap())): T =
         client.graphql(serializer, field, query, vars)
@@ -254,10 +312,22 @@ class GroupApi(private val client: OrknuxClient) {
         buildJsonObject { put("id", id); put("m", memberId) },
     )
 
-    suspend fun send(id: String, text: String): GroupMessage = ask(
+    /** Says [text]; from 1.8.0 also quoting the message at [replyTo], with [attachmentIds], or in the thread of [parentIndex]. */
+    suspend fun send(id: String, text: String, replyTo: Int? = null, attachmentIds: List<String> = emptyList(), parentIndex: Int? = null): GroupMessage = ask(
         GroupMessage.serializer(), "sendGroupChatMessage",
-        "mutation (\$id: ID!, \$t: String!) { sendGroupChatMessage(id: \$id, text: \$t) { ${messageFields()} } }",
-        buildJsonObject { put("id", id); put("t", text) },
+        if (replyTo == null && attachmentIds.isEmpty() && parentIndex == null) {
+            "mutation (\$id: ID!, \$t: String!) { sendGroupChatMessage(id: \$id, text: \$t) { ${messageFields()} } }"
+        } else {
+            "mutation (\$id: ID!, \$t: String!, \$r: Int, \$a: [ID!], \$p: Int) " +
+                "{ sendGroupChatMessage(id: \$id, text: \$t, replyTo: \$r, attachmentIds: \$a, parentIndex: \$p) { ${messageFields()} } }"
+        },
+        buildJsonObject {
+            put("id", id); put("t", text)
+            if (replyTo != null || attachmentIds.isNotEmpty() || parentIndex != null) {
+                put("r", replyTo); put("p", parentIndex)
+                putJsonArray("a") { attachmentIds.forEach { add(JsonPrimitive(it)) } }
+            }
+        },
     )
 
     /** Puts [emoji] on a message, or with [on] false takes the caller's own back: the message's reactions as they now are. */
@@ -276,6 +346,54 @@ class GroupApi(private val client: OrknuxClient) {
         "mutation (\$id: ID!, \$a: ID!) { stopGroupChatAgent(id: \$id, agentId: \$a) }",
         buildJsonObject { put("id", id); put("a", agentId) },
     )
+
+    /** Messages whose words or author hold [query], newest first. From 1.8.0. */
+    suspend fun search(id: String, query: String, limit: Int = 50): List<GroupMessage> = ask(
+        ListSerializer(GroupMessage.serializer()), "searchGroupChatMessages",
+        "query (\$id: ID!, \$q: String!, \$n: Int) { searchGroupChatMessages(id: \$id, query: \$q, limit: \$n) { ${messageFields()} } }",
+        buildJsonObject { put("id", id); put("q", query); put("n", limit) },
+    )
+
+    /** Whether a reply to an agent's message asks it to answer. From 1.8.0. */
+    suspend fun setRepliesWakeAgents(id: String, on: Boolean): GroupChat = ask(
+        GroupChat.serializer(), "setGroupChatRepliesWakeAgents",
+        "mutation (\$id: ID!, \$on: Boolean!) { setGroupChatRepliesWakeAgents(id: \$id, on: \$on) { ${groupFields()} } }",
+        buildJsonObject { put("id", id); put("on", on) },
+    )
+
+    /** Whether @all and @online ask the agents too. From 1.8.0. */
+    suspend fun setGroupMentionsAskAgents(id: String, on: Boolean): GroupChat = ask(
+        GroupChat.serializer(), "setGroupChatGroupMentionsAskAgents",
+        "mutation (\$id: ID!, \$on: Boolean!) { setGroupChatGroupMentionsAskAgents(id: \$id, on: \$on) { ${groupFields()} } }",
+        buildJsonObject { put("id", id); put("on", on) },
+    )
+
+    /** Whether the tracker posts claims, filings and status changes here. From 1.8.0. */
+    suspend fun linkToTracker(id: String, linked: Boolean): GroupChat = ask(
+        GroupChat.serializer(), "linkGroupChatToTracker",
+        "mutation (\$id: ID!, \$l: Boolean!) { linkGroupChatToTracker(id: \$id, linked: \$l) { ${groupFields()} } }",
+        buildJsonObject { put("id", id); put("l", linked) },
+    )
+
+    /** Files for a message not yet sent: they are the channel's once it is. From 1.8.0. */
+    suspend fun upload(id: String, filename: String, contentType: String, bytes: ByteArray): List<io.mszymanski.orknux.mobile.chat.Attachment> {
+        val body = okhttp3.MultipartBody.Builder().setType(okhttp3.MultipartBody.FORM)
+            .addFormDataPart("files", filename, bytes.toRequestBody(contentType.toMediaTypeOrNull()))
+            .build()
+        val text = client.send(client.request("/api/group-chats/$id/attachments").post(body).build()) { it.body.string() }
+        return OrknuxClient.decoded {
+            OrknuxJson.parseToJsonElement(text).jsonObject["attachments"]
+                ?.let { OrknuxJson.decodeFromJsonElement(ListSerializer(io.mszymanski.orknux.mobile.chat.Attachment.serializer()), stringIds(it)) }
+                .orEmpty()
+        }
+    }
+
+    /** Takes back a file uploaded and not sent. */
+    suspend fun discard(id: String, attachmentId: String) {
+        client.send(client.request("/api/group-chats/$id/attachments/$attachmentId").delete().build()) { }
+    }
+
+    fun attachmentUrl(attachmentId: String): String = client.url("/api/attachments/$attachmentId")
 
     /** Follows the channel until the server ends the stream; the caller follows again. */
     suspend fun follow(id: String, onEvent: suspend (GroupEvent) -> Unit) {

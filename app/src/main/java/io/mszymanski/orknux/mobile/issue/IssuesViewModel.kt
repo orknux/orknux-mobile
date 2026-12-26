@@ -20,6 +20,10 @@ data class IssuesState(
     /** The status key shown, or null for every one. */
     val status: String? = null,
     val query: String = "",
+    /** The workspace's open projects, from server 1.8; the filter is offered where there are two or more. */
+    val projects: List<IssueProject> = emptyList(),
+    /** The project shown, by id, or null for every one. */
+    val project: String? = null,
     /** Null while loading. */
     val issues: List<Issue>? = null,
     /** How many there are in all, of which [issues] is the first pages. */
@@ -54,7 +58,7 @@ class IssuesViewModel(
                 val chosen = workspaces.firstOrNull { it.id == wanted } ?: workspaces.firstOrNull()
                 // Another perspective chose a different workspace meanwhile: this one follows it.
                 if (chosen?.id != _state.value.workspace?.id) {
-                    _state.update { it.copy(statuses = emptyList(), status = null, issues = null, query = "") }
+                    _state.update { it.copy(statuses = emptyList(), status = null, issues = null, query = "", projects = emptyList(), project = null) }
                 }
                 _state.update { it.copy(workspaces = workspaces, workspace = chosen, error = null) }
                 if (chosen != null) load(chosen.id) else _state.update { it.copy(issues = emptyList(), total = 0) }
@@ -70,20 +74,28 @@ class IssuesViewModel(
         val statuses = api.statuses(workspaceId).sortedBy { it.position }
         // A status removed meanwhile is every status again.
         val status = _state.value.status?.takeIf { key -> statuses.any { it.key == key } }
-        _state.update { it.copy(statuses = statuses, status = status) }
-        val page = api.issues(workspaceId, status, _state.value.query, 0, PAGE)
+        val projects = runCatching { api.projects(workspaceId) }.getOrDefault(emptyList())
+        val project = _state.value.project?.takeIf { id -> projects.any { it.id == id } }
+        _state.update { it.copy(statuses = statuses, status = status, projects = projects, project = project) }
+        val page = api.issues(workspaceId, status, _state.value.query, 0, PAGE, project)
         if (_state.value.status == status) _state.update { it.copy(issues = page.content, total = page.totalElements) }
     }
 
     fun chooseWorkspace(workspace: Workspace) {
         rememberWorkspace(workspace.id)
-        _state.update { it.copy(workspace = workspace, statuses = emptyList(), status = null, issues = null, query = "", error = null) }
+        _state.update { it.copy(workspace = workspace, statuses = emptyList(), status = null, issues = null, query = "", projects = emptyList(), project = null, error = null) }
         relist { load(workspace.id) }
     }
 
     fun chooseStatus(key: String?) {
         if (key == _state.value.status) return
         _state.update { it.copy(status = key, issues = null, error = null) }
+        relist { firstPage() }
+    }
+
+    fun chooseProject(id: String?) {
+        if (id == _state.value.project) return
+        _state.update { it.copy(project = id, issues = null, error = null) }
         relist { firstPage() }
     }
 
@@ -99,7 +111,7 @@ class IssuesViewModel(
     private suspend fun firstPage() {
         val workspace = _state.value.workspace ?: return
         val asked = _state.value
-        val page = api.issues(workspace.id, asked.status, asked.query, 0, PAGE)
+        val page = api.issues(workspace.id, asked.status, asked.query, 0, PAGE, asked.project)
         _state.update { it.copy(issues = page.content, total = page.totalElements, error = null) }
     }
 
@@ -123,7 +135,7 @@ class IssuesViewModel(
         _state.update { it.copy(loadingMore = true) }
         viewModelScope.launch {
             try {
-                val page = api.issues(workspace.id, now.status, now.query, shown.size / PAGE, PAGE)
+                val page = api.issues(workspace.id, now.status, now.query, shown.size / PAGE, PAGE, now.project)
                 // Only onto the list it was asked for: a filter changed meanwhile has its own.
                 if (_state.value.issues === shown) {
                     val known = shown.mapTo(HashSet()) { it.id }
@@ -143,7 +155,8 @@ class IssuesViewModel(
         _state.update { it.copy(creating = true, createError = null) }
         viewModelScope.launch {
             try {
-                val made = api.create(workspace.id, title, null)
+                // Into the project being looked at; with none, the server files it in the last one used.
+                val made = api.create(workspace.id, title, null, projectId = _state.value.project)
                 _state.update { it.copy(creating = false) }
                 onMade(workspace.id, made.number)
             } catch (failure: IOException) {

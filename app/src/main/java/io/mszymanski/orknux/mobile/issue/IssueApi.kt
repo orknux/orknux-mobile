@@ -3,7 +3,7 @@ package io.mszymanski.orknux.mobile.issue
 import io.mszymanski.orknux.mobile.core.ServerFeatures
 import io.mszymanski.orknux.mobile.core.OrknuxClient
 import io.mszymanski.orknux.mobile.task.OrkTask
-import io.mszymanski.orknux.mobile.task.TASK_FIELDS
+import io.mszymanski.orknux.mobile.task.taskFields
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.nullable
 import kotlinx.serialization.builtins.ListSerializer
@@ -96,7 +96,46 @@ data class Issue(
     val createdAt: String = "",
     val lastModifiedAt: String = "",
     val lastModifiedBy: String = "",
+    /** From server 1.8.0; every issue there has one. */
+    val project: IssueProjectRef? = null,
+) {
+    /** "ORK #28" where it has a project, "#28" where the server has none. */
+    val reference: String get() = project?.key?.let { "$it #$number" } ?: "#$number"
+}
+
+/** A project as an issue carries it: enough to draw ORK #28. From server 1.8.0. */
+@Serializable
+data class IssueProjectRef(val id: String = "", val key: String = "", val name: String = "", val color: String? = null, val archived: Boolean = false)
+
+/** What a workspace's issues and boards belong to. */
+@Serializable
+data class IssueProject(
+    val id: String = "",
+    val key: String = "",
+    val name: String = "",
+    val description: String? = null,
+    val color: String? = null,
+    val archived: Boolean = false,
+    val issues: Int = 0,
+    val boards: Int = 0,
 )
+
+/** One thing that happened to an issue: who, when, and what it was and became. */
+@Serializable
+data class IssueEvent(
+    val id: String = "",
+    val kind: String = "",
+    val actor: String = "",
+    val at: String = "",
+    val was: String? = null,
+    val became: String? = null,
+    val said: String? = null,
+    val edited: Boolean = false,
+    val commentId: String? = null,
+)
+
+@Serializable
+data class IssueHistory(val entries: List<IssueEvent> = emptyList(), val earlier: Int = 0)
 
 @Serializable
 data class IssuePage(val totalElements: Int = 0, val content: List<Issue> = emptyList())
@@ -108,8 +147,35 @@ private const val FULL = "$LISTED description lastModifiedBy " +
     "related { id kind issueId number title status } observers { kind id name mine } " +
     "comments { id author content createdAt editedAt mine mayRemove attachments { $ATTACHMENT } }"
 
+private const val PROJECT = " project { id key name color archived }"
+
 /** Workspace -> Issues on the web: what is wrong with a workspace's work, and who is looking at it. */
 class IssueApi(private val client: OrknuxClient) {
+    /** Whether the server is 1.8 or newer: issues belong to projects there. */
+    suspend fun since180(): Boolean = ServerFeatures.v170(client) && ServerFeatures.v180(client)
+
+    private suspend fun listed() = if (since180()) LISTED + PROJECT else LISTED
+    private suspend fun full() = if (since180()) FULL + PROJECT else FULL
+
+    /** The workspace's open projects by name; none from a server older than 1.8. */
+    suspend fun projects(workspaceId: String): List<IssueProject> {
+        if (!since180()) return emptyList()
+        return client.graphql(
+            ListSerializer(IssueProject.serializer()),
+            "issueProjects",
+            "query (\$w: ID!) { issueProjects(workspaceId: \$w, includeArchived: false) { id key name description color archived issues boards } }",
+            buildJsonObject { put("w", workspaceId) },
+        )
+    }
+
+    /** What happened to it, oldest first; null where the issue is not there. */
+    suspend fun history(workspaceId: String, number: Int): IssueHistory? = client.graphql(
+        IssueHistory.serializer().nullable,
+        "issueHistory",
+        "query (\$w: ID!, \$n: Int!) { issueHistory(workspaceId: \$w, number: \$n) { earlier entries { id kind actor at was became said edited commentId } } }",
+        buildJsonObject { put("w", workspaceId); put("n", number) },
+    )
+
     suspend fun statuses(workspaceId: String): List<IssueStatus> = client.graphql(
         ListSerializer(IssueStatus.serializer()),
         "issueStatuses",
@@ -132,29 +198,34 @@ class IssueApi(private val client: OrknuxClient) {
     )
 
     /** Newest first; [status] is a key, or null for every one. */
-    suspend fun issues(workspaceId: String, status: String?, search: String?, page: Int, size: Int): IssuePage = client.graphql(
-        IssuePage.serializer(),
-        "workspaceIssues",
-        "query (\$w: ID!, \$s: String, \$q: String, \$p: Int, \$n: Int) { workspaceIssues(workspaceId: \$w, status: \$s, search: \$q, page: \$p, size: \$n) { totalElements content { $LISTED } } }",
-        buildJsonObject {
-            put("w", workspaceId); put("s", status); put("q", search?.takeIf { it.isNotBlank() }); put("p", page); put("n", size)
-        },
-    )
+    suspend fun issues(workspaceId: String, status: String?, search: String?, page: Int, size: Int, projectId: String? = null): IssuePage {
+        val projects = projectId != null && since180()
+        return client.graphql(
+            IssuePage.serializer(),
+            "workspaceIssues",
+            "query (\$w: ID!, \$s: String, \$q: String, \$p: Int, \$n: Int${if (projects) ", \$pr: [ID!]" else ""}) " +
+                "{ workspaceIssues(workspaceId: \$w, status: \$s, search: \$q, page: \$p, size: \$n${if (projects) ", projectIds: \$pr" else ""}) { totalElements content { ${listed()} } } }",
+            buildJsonObject {
+                put("w", workspaceId); put("s", status); put("q", search?.takeIf { it.isNotBlank() }); put("p", page); put("n", size)
+                if (projects) putJsonArray("pr") { add(JsonPrimitive(projectId)) }
+            },
+        )
+    }
 
     /** By the number people say; null where there is none, or none this person may see. */
     suspend fun issue(workspaceId: String, number: Int): Issue? = client.graphql(
         Issue.serializer().nullable,
         "workspaceIssue",
-        "query (\$w: ID!, \$n: Int!) { workspaceIssue(workspaceId: \$w, number: \$n) { $FULL } }",
+        "query (\$w: ID!, \$n: Int!) { workspaceIssue(workspaceId: \$w, number: \$n) { ${full()} } }",
         buildJsonObject { put("w", workspaceId); put("n", number) },
     )?.takeIf { it.id.isNotEmpty() }
 
     /** Filed with the workspace's initial status; only a title is needed. */
     /** Filed in the workspace's first status, or in [status]: a board's column files into its own. */
-    suspend fun create(workspaceId: String, title: String, description: String?, status: String? = null): Issue = client.graphql(
+    suspend fun create(workspaceId: String, title: String, description: String?, status: String? = null, projectId: String? = null): Issue = client.graphql(
         Issue.serializer(),
         "createIssue",
-        "mutation (\$i: IssueInput!) { createIssue(input: \$i) { $FULL } }",
+        "mutation (\$i: IssueInput!) { createIssue(input: \$i) { ${full()} } }",
         buildJsonObject {
             put(
                 "i",
@@ -163,6 +234,7 @@ class IssueApi(private val client: OrknuxClient) {
                     put("title", title)
                     description?.let { put("description", it) }
                     status?.let { put("status", it) }
+                    projectId?.let { put("projectId", it) }
                 },
             )
         },
@@ -172,21 +244,21 @@ class IssueApi(private val client: OrknuxClient) {
     suspend fun update(id: String, change: IssueChange): Issue = client.graphql(
         Issue.serializer(),
         "updateIssue",
-        "mutation (\$id: ID!, \$i: IssueInput!) { updateIssue(id: \$id, input: \$i) { $FULL } }",
+        "mutation (\$id: ID!, \$i: IssueInput!) { updateIssue(id: \$id, input: \$i) { ${full()} } }",
         buildJsonObject { put("id", id); put("i", change.input()) },
     )
 
     suspend fun comment(id: String, content: String): Issue = client.graphql(
         Issue.serializer(),
         "commentOnIssue",
-        "mutation (\$id: ID!, \$c: String!) { commentOnIssue(id: \$id, content: \$c) { $FULL } }",
+        "mutation (\$id: ID!, \$c: String!) { commentOnIssue(id: \$id, content: \$c) { ${full()} } }",
         buildJsonObject { put("id", id); put("c", content) },
     )
 
     suspend fun removeComment(commentId: String): Issue = client.graphql(
         Issue.serializer(),
         "removeIssueComment",
-        "mutation (\$id: ID!) { removeIssueComment(id: \$id) { $FULL } }",
+        "mutation (\$id: ID!) { removeIssueComment(id: \$id) { ${full()} } }",
         buildJsonObject { put("id", commentId) },
     )
 
@@ -196,7 +268,7 @@ class IssueApi(private val client: OrknuxClient) {
         return client.graphql(
             Issue.serializer(),
             field,
-            "mutation (\$id: ID!) { $field(id: \$id) { $FULL } }",
+            "mutation (\$id: ID!) { $field(id: \$id) { ${full()} } }",
             buildJsonObject { put("id", id) },
         )
     }
@@ -213,7 +285,7 @@ class IssueApi(private val client: OrknuxClient) {
     suspend fun tasks(issueId: String): List<OrkTask> = client.graphql(
         ListSerializer(OrkTask.serializer()),
         "issueTasks",
-        "query (\$id: ID!) { issueTasks(issueId: \$id) { $TASK_FIELDS } }",
+        "query (\$id: ID!) { issueTasks(issueId: \$id) { ${taskFields(client)} } }",
         buildJsonObject { put("id", issueId) },
     )
 
@@ -221,7 +293,7 @@ class IssueApi(private val client: OrknuxClient) {
     suspend fun startByAi(issueId: String): OrkTask = client.graphql(
         OrkTask.serializer(),
         "startIssueTask",
-        "mutation (\$id: ID!) { startIssueTask(issueId: \$id) { $TASK_FIELDS } }",
+        "mutation (\$id: ID!) { startIssueTask(issueId: \$id) { ${taskFields(client)} } }",
         buildJsonObject { put("id", issueId) },
     )
 
@@ -244,8 +316,11 @@ data class IssueChange(
     val typeId: String? = null,
     val labels: List<String>? = null,
     val assignee: Assignee? = null,
+    /** Moves it to another project; the number stays. */
+    val projectId: String? = null,
 ) {
     fun input(): JsonObject = buildJsonObject {
+        projectId?.let { put("projectId", it) }
         title?.let { put("title", it) }
         description?.let { put("description", it) }
         status?.let { put("status", it) }

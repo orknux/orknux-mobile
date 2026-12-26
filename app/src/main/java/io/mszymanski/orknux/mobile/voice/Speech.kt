@@ -99,7 +99,7 @@ class Dictation(
                 val recorded = wav
                 if (recorded != null) {
                     _state.value = State.TRANSCRIBING
-                    val text = transcribe(recorded).trim()
+                    val text = runningText(transcribe(recorded))
                     if (text.isNotEmpty()) onText(text)
                 }
             } catch (stopped: kotlinx.coroutines.CancellationException) {
@@ -112,3 +112,6 @@ class Dictation(
         }
     }
 }
+
+/** Dictation is running text: a whisper.cpp server answers a line per piece of speech, each begun with a space. */
+fun runningText(heard: String): String = heard.lines().map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" ")

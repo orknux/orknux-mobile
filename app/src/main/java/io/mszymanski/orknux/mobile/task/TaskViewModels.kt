@@ -32,6 +32,12 @@ data class TasksState(
     val agents: List<AgentSummary>? = null,
     val starting: Boolean = false,
     val startError: String? = null,
+    /** Narrowing the list to one agent's tasks: a server from 1.8.0. */
+    val since180: Boolean = false,
+    /** The agent whose tasks are shown, or null for every agent's. */
+    val agentId: String? = null,
+    /** Every agent of the workspace, for that narrowing; null until asked for. */
+    val doers: List<AgentSummary>? = null,
 ) {
     val more: Boolean get() = (tasks?.size ?: 0) < total
 }
@@ -56,9 +62,13 @@ class TasksViewModel(
                 val wanted = rememberedWorkspace()
                 val chosen = workspaces.firstOrNull { it.id == wanted } ?: workspaces.firstOrNull()
                 if (chosen?.id != _state.value.workspace?.id) {
-                    _state.update { it.copy(tasks = null, query = "", status = null, agents = null) }
+                    _state.update { it.copy(tasks = null, query = "", status = null, agents = null, agentId = null, doers = null) }
                 }
-                _state.update { it.copy(workspaces = workspaces, workspace = chosen, error = null) }
+                val newer = runCatching { api.since180() }.getOrDefault(false)
+                _state.update { it.copy(workspaces = workspaces, workspace = chosen, error = null, since180 = newer) }
+                if (newer && chosen != null && _state.value.doers == null) {
+                    runCatching { agentApi.agents(chosen.id) }.onSuccess { all -> _state.update { it.copy(doers = all) } }
+                }
                 if (chosen != null) firstPage() else _state.update { it.copy(tasks = emptyList(), total = 0) }
             } catch (failure: IOException) {
                 _state.update { it.copy(error = failure.message ?: "The tasks could not be read.") }
@@ -71,15 +81,24 @@ class TasksViewModel(
     private suspend fun firstPage() {
         val workspace = _state.value.workspace ?: return
         val asked = _state.value
-        val page = api.tasks(workspace.id, asked.status, asked.query, 0, PAGE)
-        if (_state.value.status == asked.status && _state.value.query == asked.query) {
+        val page = api.tasks(workspace.id, asked.status, asked.query, 0, PAGE, asked.agentId)
+        if (_state.value.status == asked.status && _state.value.query == asked.query && _state.value.agentId == asked.agentId) {
             _state.update { it.copy(tasks = page.content, total = page.totalElements, error = null) }
         }
     }
 
     fun chooseWorkspace(workspace: Workspace) {
         rememberWorkspace(workspace.id)
-        _state.update { it.copy(workspace = workspace, tasks = null, query = "", status = null, agents = null, error = null) }
+        _state.update { it.copy(workspace = workspace, tasks = null, query = "", status = null, agents = null, agentId = null, doers = null, error = null) }
+        relist {
+            firstPage()
+            if (_state.value.since180) runCatching { agentApi.agents(workspace.id) }.onSuccess { all -> _state.update { it.copy(doers = all) } }
+        }
+    }
+
+    fun chooseAgent(agentId: String?) {
+        if (agentId == _state.value.agentId) return
+        _state.update { it.copy(agentId = agentId, tasks = null, error = null) }
         relist { firstPage() }
     }
 
@@ -116,7 +135,7 @@ class TasksViewModel(
         _state.update { it.copy(loadingMore = true) }
         viewModelScope.launch {
             try {
-                val page = api.tasks(workspace.id, now.status, now.query, shown.size / PAGE, PAGE)
+                val page = api.tasks(workspace.id, now.status, now.query, shown.size / PAGE, PAGE, now.agentId)
                 if (_state.value.tasks === shown) {
                     val known = shown.mapTo(HashSet()) { it.id }
                     _state.update { it.copy(tasks = shown + page.content.filter { task -> task.id !in known }, total = page.totalElements) }

@@ -31,6 +31,10 @@ data class IssueState(
     val commenting: Boolean = false,
     val error: String? = null,
     val deleted: Boolean = false,
+    /** What changed, drawn among the comments; null until read, and where it could not be. */
+    val history: IssueHistory? = null,
+    /** Where it may be moved to: the workspace's open projects, from server 1.8. */
+    val projects: List<IssueProject> = emptyList(),
 ) {
     val watching: Boolean get() = issue?.observers?.any { it.mine } == true
     val closed: Boolean get() = statuses.firstOrNull { it.key == issue?.status }?.closed == true
@@ -55,6 +59,8 @@ class IssueViewModel(
                 val types = async { runCatching { api.types(workspaceId) }.getOrDefault(emptyList()) }
                 val labels = async { runCatching { api.labels(workspaceId) }.getOrDefault(emptyList()) }
                 val named = async { runCatching { api.assignees(workspaceId, null) }.getOrDefault(emptyList()) }
+                val projects = async { runCatching { api.projects(workspaceId) }.getOrDefault(emptyList()) }
+                val history = async { runCatching { api.history(workspaceId, number) }.getOrNull() }
                 val issue = api.issue(workspaceId, number)
                 if (issue == null) {
                     _state.update { it.copy(missing = true, issue = null) }
@@ -69,6 +75,8 @@ class IssueViewModel(
                         labels = labels.await(),
                         tasks = tasks,
                         mentionable = Mentions.names(named.await()),
+                        projects = projects.await(),
+                        history = history.await(),
                         error = null,
                     )
                 }
@@ -81,6 +89,7 @@ class IssueViewModel(
     fun setStatus(key: String) = change(IssueChange(status = key))
     fun setType(typeId: String?) = change(IssueChange(typeId = typeId.orEmpty()))
     fun setTitle(title: String) = change(IssueChange(title = title))
+    fun moveTo(projectId: String) = change(IssueChange(projectId = projectId))
     fun setDescription(description: String) = change(IssueChange(description = description))
 
     /** Nobody, with [assignee] null. */
@@ -118,6 +127,7 @@ class IssueViewModel(
                 val updated = api.comment(issue.id, text.trim())
                 _state.update { it.copy(issue = updated, commenting = false) }
                 onSent()
+                reread()
             } catch (failure: IOException) {
                 _state.update { it.copy(commenting = false, error = failure.message ?: "The comment could not be added.") }
             }
@@ -168,12 +178,18 @@ class IssueViewModel(
 
     fun forgetError() = _state.update { it.copy(error = null) }
 
+    /** A change is a line among the comments: read what happened again once one is made. */
+    private suspend fun reread() {
+        runCatching { api.history(workspaceId, number) }.getOrNull()?.let { found -> _state.update { it.copy(history = found) } }
+    }
+
     private fun act(block: suspend () -> Issue) {
         _state.update { it.copy(busy = true, error = null) }
         viewModelScope.launch {
             try {
                 val updated = block()
                 _state.update { it.copy(issue = updated, busy = false) }
+                reread()
             } catch (failure: IOException) {
                 _state.update { it.copy(busy = false, error = failure.message ?: "That could not be changed.") }
             }

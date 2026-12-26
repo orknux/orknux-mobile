@@ -63,6 +63,8 @@ class MentionsTest {
         assertEquals("Thanks [@Ben Okafor](mention:Ben%20Okafor).", MarkdownPrep.prepare("Thanks @Ben Okafor.", base, mentions = names))
         assertEquals("[@code review](mention:code%20review) please", MarkdownPrep.prepare("@code review please", base, mentions = names))
         assertEquals("@Codex and ben@Code and `@Code`", MarkdownPrep.prepare("@Codex and ben@Code and `@Code`", base, mentions = names))
+        // The reader's own name, more strongly.
+        assertEquals("Thanks **[@Ben Okafor](mention:Ben%20Okafor)**.", MarkdownPrep.prepare("Thanks @Ben Okafor.", base, mentions = names, mine = "ben okafor"))
         // Both on one line: the mention, then the issue.
         assertEquals(
             "[@Code](mention:Code) see [#4](https://ork.example/workspace/w/issues/4)",

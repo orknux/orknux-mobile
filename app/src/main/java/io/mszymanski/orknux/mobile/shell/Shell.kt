@@ -1,5 +1,7 @@
 package io.mszymanski.orknux.mobile.shell
 
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
@@ -63,6 +65,7 @@ private const val PINNED_BY_DEFAULT = 5
 /** Every perspective this app has, in the order the top-left menu lists them. The next one goes here. */
 val Perspectives: List<Perspective> = listOf(
     ChatPerspective, FeedsPerspective, AgentsPerspective, DocumentsPerspective, SheetsPerspective, IssuesPerspective, TasksPerspective,
+    io.mszymanski.orknux.mobile.integration.IntegrationsPerspective,
 )
 
 @Composable
@@ -139,6 +142,11 @@ private fun Shell(session: AppSession, client: OrknuxClient) {
         }
     }
 
+    // A link to an issue, a task or a channel of this server, in a message or a comment: drawn here, not in the browser.
+    val inApp: (String) -> Boolean = remember(navController, client.base) {
+        { uri -> Opening.routeOf(client.base, uri)?.let { route -> runCatching { navController.navigate(route) }.isSuccess } == true }
+    }
+
     Box(Modifier.fillMaxSize()) {
         Sky(Modifier.fillMaxSize(), strength = 0.45f, washAt = 0f)
         Column(Modifier.fillMaxSize()) {
@@ -165,6 +173,7 @@ private fun Shell(session: AppSession, client: OrknuxClient) {
             CompositionLocalProvider(
                 LocalPins provides Pins(pinned) { route, on -> session.pin(if (on) pinned + route else pinned - route) },
                 LocalOffered provides offered,
+                LocalInApp provides inApp,
             ) {
             // Above the bottom bar, the bar stands between a screen and Android's navigation bar: nothing there pads for it.
             NavHost(
@@ -173,7 +182,12 @@ private fun Shell(session: AppSession, client: OrknuxClient) {
             ) {
                 val context = PerspectiveContext(session, client, { userName }, navController, switchTo)
                 Perspectives.forEach { perspective -> perspective.graph(this, context) }
-                composable(OPTIONS_ROUTE) { OptionsScreen(session, onBack = { navController.popBackStack() }) }
+                composable(OPTIONS_ROUTE) {
+                    val preferences = androidx.lifecycle.viewmodel.compose.viewModel<io.mszymanski.orknux.mobile.prefs.PreferencesViewModel>(
+                        factory = viewModelFactory { initializer { io.mszymanski.orknux.mobile.prefs.PreferencesViewModel(io.mszymanski.orknux.mobile.prefs.PreferencesApi(client)) } },
+                    )
+                    OptionsScreen(session, preferences, onBack = { navController.popBackStack() })
+                }
             }
             }
             if (barShown) {

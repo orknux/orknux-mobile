@@ -3,6 +3,7 @@ package io.mszymanski.orknux.mobile.group
 import io.mszymanski.orknux.mobile.core.OrknuxClient
 import io.mszymanski.orknux.mobile.core.ServerFeatures
 import io.mszymanski.orknux.mobile.core.SseFrame
+import io.mszymanski.orknux.mobile.design.Unread
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -81,6 +82,59 @@ class GroupsTest {
     }
 
     @Test
+    fun `the new-messages line goes above the first of the last unread, and the chat's above the first unread answer`() {
+        val messages = listOf(said(0, "maya"), said(1, "ben"), said(2, "alice"), said(3, "ben"))
+        val lines = Groups.timeline(messages, listOf(notice("1", 3)))
+        val first = Unread.firstOf(messages, 2)
+        assertEquals(2, first)
+        val marked = Groups.withUnread(lines, messages[first!!].index, 2)
+        assertEquals(listOf("m0", "m1", "unread", "m2", "n1", "m3"), marked.map { it.key })
+        // Nothing unread, or more counted than there are: none, or all of it.
+        assertNull(Unread.firstOf(messages, 0))
+        assertEquals(0, Unread.firstOf(messages, 9))
+        assertEquals(lines, Groups.withUnread(lines, null, 0))
+        // A chat counts answers: the line goes above the first of the last two of them, whatever came between.
+        val chat = listOf("user", "assistant", "user", "assistant", "tool", "assistant")
+        assertEquals(3, Unread.firstOf(chat, 2) { it == "assistant" })
+        assertEquals("2 new messages", Unread.label(2))
+        assertEquals("1 new message", Unread.label(1))
+    }
+
+    @Test
+    fun `thread replies stay out of the channel, count under their opener, and a live one counts once`() {
+        val root = said(0, "ben").copy(replyCount = 1)
+        val reply = said(1, "maya").copy(parentIndex = 0)
+        val next = said(2, "ben")
+        val keys = GroupState(messages = listOf(root, reply, next)).lines.map { it.key }
+        assertEquals(listOf("m0", "m2"), keys)
+        assertEquals(listOf(0, 1), GroupState(messages = listOf(root, reply, next), thread = 0).threadMessages.map { it.index })
+
+        val another = said(3, "2").copy(parentIndex = 0)
+        val before = listOf(root, reply, next)
+        val after = Groups.counted(before, before + another, another)
+        assertEquals(2, after.first { it.index == 0 }.replyCount)
+        // The same frame again, or the reply the send answered with: not counted twice.
+        assertEquals(2, Groups.counted(after, after, another).first { it.index == 0 }.replyCount)
+    }
+
+    @Test
+    fun `a quote is plain words`() {
+        assertEquals(
+            "Here's a first pass: Billing export no longer fails, honours retry_after, see the notes",
+            Groups.quoted("Here's a first pass:\n\n- **Billing export** no longer fails, honours `retry_after`, see [the notes](https://x)"),
+        )
+    }
+
+    @Test
+    fun `@all and @online say whom they reach, and are words a message marks`() {
+        assertEquals("3 people and 2 agents", Groups.reach(GroupMentionReach("ALL", 3, 2)))
+        assertEquals("1 person", Groups.reach(GroupMentionReach("ONLINE", 1, 0)))
+        assertEquals("nobody now", Groups.reach(GroupMentionReach("ONLINE", 0, 0)))
+        val group = GroupChat(id = "1", groupMentions = listOf(GroupMentionReach("ALL", 1, 0), GroupMentionReach("ONLINE", 1, 0)))
+        assertEquals(listOf("all", "online"), Groups.mentionWords(group))
+    }
+
+    @Test
     fun `a mention is a whole name after @, case-blind`() {
         assertTrue(Groups.names("thanks @Alice!", "alice"))
         assertTrue(Groups.names("@Release notes writer draft it", "Release notes writer"))
@@ -125,6 +179,8 @@ class GroupsTest {
     fun `a channel is made with its people and agents`() = runTest {
         MockWebServer().use { server ->
             server.enqueue(MockResponse.Builder().body("""{"data":{"chatFailure":null}}""").build())
+            // A 1.7 server: no threads, so none of 1.8's fields are asked for.
+            server.enqueue(MockResponse.Builder().body("""{"errors":[{"message":"Validation error (FieldUndefined@[chatsAnswering]) : Field 'chatsAnswering' in type 'Query' is undefined"}]}""").build())
             server.enqueue(MockResponse.Builder().body("""{"data":{"createGroupChat":{"id":"5","title":"ops","members":[{"id":"1","kind":"AGENT","agentId":"2","name":"Helper","replies":"JUDGES","mention":"Helper","providerType":"OPENAI"}]}}}""").build())
             server.start()
             val api = GroupApi(OrknuxClient(server.url("/").toString().trimEnd('/'), null, okhttp3.CookieJar.NO_COOKIES))
@@ -133,11 +189,13 @@ class GroupsTest {
             assertEquals("OPENAI", made.members.single().providerType)
 
             server.takeRequest()
+            server.takeRequest()
             val sent = Json.parseToJsonElement(server.takeRequest().body!!.utf8()).jsonObject
             val input = sent["variables"]!!.jsonObject["i"]!!.jsonObject
             assertEquals("[\"ben\"]", input["people"].toString())
             assertEquals("""[{"agentId":"2","replies":"JUDGES"}]""", input["agents"].toString())
             assertTrue(sent["query"]!!.jsonPrimitive.content.contains("providerType"))
+            assertFalse(sent["query"]!!.jsonPrimitive.content.contains("repliesWakeAgents"))
         }
     }
 }

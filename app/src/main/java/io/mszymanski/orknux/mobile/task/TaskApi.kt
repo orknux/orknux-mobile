@@ -1,6 +1,7 @@
 package io.mszymanski.orknux.mobile.task
 
 import io.mszymanski.orknux.mobile.core.OrknuxClient
+import io.mszymanski.orknux.mobile.core.ServerFeatures
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.nullable
 import kotlinx.serialization.builtins.serializer
@@ -31,6 +32,23 @@ data class TaskRequest(
 @Serializable
 data class TaskMessage(val id: String = "", val saidBy: String = "", val body: String = "", val sentAt: String = "", val readAt: String? = null)
 
+/** Why a task is not moving though it is not over and nobody need answer it. From 1.8.0. */
+@Serializable
+data class TaskPause(
+    /** AGENT_OFF, MODEL_OFF or MODEL_UNREACHABLE. */
+    val kind: String = "",
+    /** In words: "Worker is switched off." */
+    val reason: String = "",
+    val agentId: String? = null,
+    val agentName: String? = null,
+    val modelId: String? = null,
+    val modelName: String? = null,
+)
+
+/** The newest line of a task's session: what it said last, or the tool it is calling. From 1.8.0. */
+@Serializable
+data class TaskActivity(val at: String = "", val kind: String = "", val actor: String = "", val text: String? = null)
+
 /** A problem given to an agent, and the agent working at it until it is done. Named so as not to be mistaken for a coroutine's. */
 @Serializable
 data class OrkTask(
@@ -58,6 +76,21 @@ data class OrkTask(
     val endedBecause: String? = null,
     val requests: List<TaskRequest> = emptyList(),
     val messages: List<TaskMessage> = emptyList(),
+    /** The agent's own estimate, once it gives one. From 1.8.0. */
+    val progressPercent: Int? = null,
+    val progressNote: String? = null,
+    val progressAt: String? = null,
+    val expectedFinishAt: String? = null,
+    /** Rounds begun in the turn in progress; null with none going. From 1.8.0. */
+    val roundsThisTurn: Int? = null,
+    val lastStepAt: String? = null,
+    /** Waiting for a free place among the server's agent turns: since when, why, and its place. From 1.8.0. */
+    val queuedAt: String? = null,
+    val queuedBecause: String? = null,
+    val queuePosition: Int? = null,
+    /** Held though RUNNING: its agent or model is off, or the model could not be reached. From 1.8.0. */
+    val paused: TaskPause? = null,
+    val lastActivity: TaskActivity? = null,
 ) {
     /** Still going: it may change while it is looked at. */
     val live: Boolean get() = status == TaskStatus.QUEUED || status == TaskStatus.RUNNING || status == TaskStatus.WAITING
@@ -114,23 +147,40 @@ internal const val TASK_FIELDS = "id workspaceId title prompt agentId sessionId 
 
 private const val LISTED = "id workspaceId title agentName status issueId createdBy createdAt startedAt finishedAt turnsSpent turnsAllowed"
 
+/** What a server from 1.8.0 says of where a task has got to. */
+private const val TASK_180 = "progressPercent progressNote progressAt expectedFinishAt roundsThisTurn lastStepAt queuedAt queuedBecause queuePosition " +
+    "paused { kind reason agentId agentName modelId modelName } lastActivity { at kind actor text }"
+
+/** A task's fields, with what only a server from 1.8.0 knows where it is one. */
+internal suspend fun taskFields(client: OrknuxClient): String = if (ServerFeatures.v180(client)) "$TASK_FIELDS $TASK_180" else TASK_FIELDS
+
 /** AI -> Tasks on the web: an agent given a problem, working at it until it is done. */
 class TaskApi(private val client: OrknuxClient) {
-    /** Newest first; [status] narrows it to one state. */
-    suspend fun tasks(workspaceId: String, status: TaskStatus?, search: String?, page: Int, size: Int): TaskPage = client.graphql(
-        TaskPage.serializer(),
-        "workspaceTasks",
-        "query (\$w: ID!, \$s: TaskStatus, \$q: String, \$p: Int, \$n: Int) { workspaceTasks(workspaceId: \$w, status: \$s, search: \$q, page: \$p, size: \$n) { totalElements content { $LISTED } } }",
-        buildJsonObject {
-            put("w", workspaceId); put("s", status?.name); put("q", search?.takeIf { it.isNotBlank() }); put("p", page); put("n", size)
-        },
-    )
+    /** Pausing, progress, queue places and narrowing by agent: a server from 1.8.0. */
+    suspend fun since180(): Boolean = ServerFeatures.v180(client)
+
+    /** Newest first; [status] narrows it to one state, and [agentId] to one agent's, on a server from 1.8.0. */
+    suspend fun tasks(workspaceId: String, status: TaskStatus?, search: String?, page: Int, size: Int, agentId: String? = null): TaskPage {
+        val newer = since180()
+        val fields = if (newer) "$LISTED progressPercent expectedFinishAt queuePosition queuedBecause paused { kind reason } lastActivity { at kind actor text }" else LISTED
+        val byAgent = newer && agentId != null
+        return client.graphql(
+            TaskPage.serializer(),
+            "workspaceTasks",
+            "query (\$w: ID!, \$s: TaskStatus, \$q: String, \$p: Int, \$n: Int${if (byAgent) ", \$a: ID" else ""}) " +
+                "{ workspaceTasks(workspaceId: \$w, status: \$s, search: \$q, page: \$p, size: \$n${if (byAgent) ", agentId: \$a" else ""}) { totalElements content { $fields } } }",
+            buildJsonObject {
+                put("w", workspaceId); put("s", status?.name); put("q", search?.takeIf { it.isNotBlank() }); put("p", page); put("n", size)
+                if (byAgent) put("a", agentId)
+            },
+        )
+    }
 
     /** Null where it is gone, or not one this person may see. */
     suspend fun task(id: String): OrkTask? = client.graphql(
         OrkTask.serializer().nullable,
         "task",
-        "query (\$id: ID!) { task(id: \$id) { $TASK_FIELDS } }",
+        "query (\$id: ID!) { task(id: \$id) { ${taskFields(client)} } }",
         buildJsonObject { put("id", id) },
     )?.takeIf { it.id.isNotEmpty() }
 
@@ -138,7 +188,7 @@ class TaskApi(private val client: OrknuxClient) {
     suspend fun start(workspaceId: String, agentId: String, prompt: String): OrkTask = client.graphql(
         OrkTask.serializer(),
         "startTask",
-        "mutation (\$i: StartTaskInput!) { startTask(input: \$i) { $TASK_FIELDS } }",
+        "mutation (\$i: StartTaskInput!) { startTask(input: \$i) { ${taskFields(client)} } }",
         buildJsonObject { put("i", buildJsonObject { put("workspaceId", workspaceId); put("agentId", agentId); put("prompt", prompt) }) },
     )
 
@@ -148,7 +198,7 @@ class TaskApi(private val client: OrknuxClient) {
     suspend fun answer(requestId: String, said: String): OrkTask = client.graphql(
         OrkTask.serializer(),
         "answerTaskRequest",
-        "mutation (\$id: ID!, \$s: String!) { answerTaskRequest(id: \$id, said: \$s) { $TASK_FIELDS } }",
+        "mutation (\$id: ID!, \$s: String!) { answerTaskRequest(id: \$id, said: \$s) { ${taskFields(client)} } }",
         buildJsonObject { put("id", requestId); put("s", said) },
     )
 
@@ -156,7 +206,7 @@ class TaskApi(private val client: OrknuxClient) {
     suspend fun say(id: String, said: String): OrkTask = client.graphql(
         OrkTask.serializer(),
         "sendTaskMessage",
-        "mutation (\$id: ID!, \$s: String!) { sendTaskMessage(id: \$id, said: \$s) { $TASK_FIELDS } }",
+        "mutation (\$id: ID!, \$s: String!) { sendTaskMessage(id: \$id, said: \$s) { ${taskFields(client)} } }",
         buildJsonObject { put("id", id); put("s", said) },
     )
 
@@ -201,7 +251,7 @@ class TaskApi(private val client: OrknuxClient) {
     private suspend fun act(field: String, id: String): OrkTask = client.graphql(
         OrkTask.serializer(),
         field,
-        "mutation (\$id: ID!) { $field(id: \$id) { $TASK_FIELDS } }",
+        "mutation (\$id: ID!) { $field(id: \$id) { ${taskFields(client)} } }",
         buildJsonObject { put("id", id) },
     )
 }
